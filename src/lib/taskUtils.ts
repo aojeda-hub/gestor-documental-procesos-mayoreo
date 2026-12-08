@@ -9,23 +9,23 @@ export const TASK_PRIORITY_META: Record<
   { label: string; shortLabel: string; badgeCls: string }
 > = {
   0: {
-    label: '0 - Crítica',
-    shortLabel: 'P0',
+    label: '0',
+    shortLabel: '0',
     badgeCls: 'border-red-300 bg-red-500/15 text-red-700 dark:text-red-300',
   },
   1: {
-    label: '1 - Alta',
-    shortLabel: 'P1',
+    label: '1',
+    shortLabel: '1',
     badgeCls: 'border-amber-300 bg-amber-500/15 text-amber-800 dark:text-amber-300',
   },
   2: {
-    label: '2 - Media',
-    shortLabel: 'P2',
+    label: '2',
+    shortLabel: '2',
     badgeCls: 'border-blue-300 bg-blue-500/15 text-blue-700 dark:text-blue-300',
   },
   3: {
-    label: '3 - Baja',
-    shortLabel: 'P3',
+    label: '3',
+    shortLabel: '3',
     badgeCls: 'border-slate-300 bg-slate-500/15 text-slate-700 dark:text-slate-300',
   },
 };
@@ -39,9 +39,16 @@ export function normalizeTaskPriority(value: unknown): TaskPriority {
   return DEFAULT_TASK_PRIORITY;
 }
 
+export type PrioritizedOrderable = {
+  id: string;
+  priority?: unknown;
+  order_index?: number | null;
+  created_at?: string | null;
+};
+
 export function compareTasksByPriorityAndOrder(
-  a: Pick<ProjectTask, 'priority' | 'order_index' | 'created_at' | 'id'>,
-  b: Pick<ProjectTask, 'priority' | 'order_index' | 'created_at' | 'id'>
+  a: PrioritizedOrderable,
+  b: PrioritizedOrderable
 ): number {
   const pa = normalizeTaskPriority(a.priority);
   const pb = normalizeTaskPriority(b.priority);
@@ -91,7 +98,7 @@ export function organizeTasksHierarchy<T extends ProjectTask>(tasks: T[]): Organ
  * siblings sharing the same priority. Normalizes indices in that priority group
  * so swaps remain deterministic even if legacy/duplicate indices exist.
  */
-export function computeReorderedPriorityGroup<T extends ProjectTask>(
+export function computeReorderedPriorityGroup<T extends PrioritizedOrderable>(
   siblings: T[],
   taskId: string,
   direction: 'up' | 'down'
@@ -120,11 +127,59 @@ export function computeReorderedPriorityGroup<T extends ProjectTask>(
 }
 
 /**
+ * Moves `itemId` up or down relative to its adjacent visible neighbor of the same
+ * priority, returning minimal order_index updates across `allItems` (just the
+ * two swapped rows when their order_index values are distinct).
+ */
+export function computeSwapWithVisibleNeighbor<T extends PrioritizedOrderable>(
+  allItems: T[],
+  visibleItems: T[],
+  itemId: string,
+  direction: 'up' | 'down'
+): { id: string; order_index: number }[] {
+  const visIdx = visibleItems.findIndex(i => i.id === itemId);
+  if (visIdx === -1) return [];
+
+  const item = visibleItems[visIdx];
+  const prio = normalizeTaskPriority(item.priority);
+  const neighborIdx = direction === 'up' ? visIdx - 1 : visIdx + 1;
+  if (neighborIdx < 0 || neighborIdx >= visibleItems.length) return [];
+
+  const neighbor = visibleItems[neighborIdx];
+  if (normalizeTaskPriority(neighbor.priority) !== prio) return [];
+
+  const itemOrder = Number(item.order_index ?? 0);
+  const neighborOrder = Number(neighbor.order_index ?? 0);
+  if (itemOrder !== neighborOrder) {
+    return [
+      { id: item.id, order_index: neighborOrder },
+      { id: neighbor.id, order_index: itemOrder },
+    ];
+  }
+
+  // Fallback when duplicate order_index values exist: normalize the priority group
+  const samePriority = allItems
+    .filter(i => normalizeTaskPriority(i.priority) === prio)
+    .sort(compareTasksByPriorityAndOrder)
+    .filter(i => i.id !== item.id);
+
+  const insertAt = samePriority.findIndex(i => i.id === neighbor.id);
+  if (insertAt === -1) return [];
+  const targetPos = direction === 'up' ? insertAt : insertAt + 1;
+  samePriority.splice(targetPos, 0, item);
+
+  return samePriority
+    .map((entry, idx) => ({ id: entry.id, order_index: idx, prev: entry.order_index }))
+    .filter(entry => entry.prev !== entry.order_index)
+    .map(({ id, order_index }) => ({ id, order_index }));
+}
+
+/**
  * Returns the next order_index to append a task at the end of its priority group
  * within the given sibling list.
  */
 export function getNextOrderIndexForPriority(
-  siblings: Pick<ProjectTask, 'priority' | 'order_index'>[],
+  siblings: Pick<PrioritizedOrderable, 'priority' | 'order_index'>[],
   priority: TaskPriority
 ): number {
   const matching = siblings.filter(t => normalizeTaskPriority(t.priority) === priority);

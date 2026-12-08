@@ -3,6 +3,7 @@ import type { ProjectTask } from '@/types/database';
 import {
   calculateMainTasksAverageProgress,
   computeReorderedPriorityGroup,
+  computeSwapWithVisibleNeighbor,
   getNextOrderIndexForPriority,
   normalizeTaskPriority,
   organizeTasksHierarchy,
@@ -101,5 +102,33 @@ describe('taskUtils', () => {
     expect(normalizeTaskPriority(null)).toBe(2);
     expect(normalizeTaskPriority(undefined)).toBe(2);
     expect(normalizeTaskPriority('')).toBe(2);
+  });
+
+  it('swaps adjacent visible items within the same priority even when filtered', () => {
+    const allItems = [
+      makeTask({ id: 'a', name: 'A', priority: 1, order_index: 0 }),
+      makeTask({ id: 'hidden', name: 'Hidden', priority: 1, order_index: 1 }),
+      makeTask({ id: 'b', name: 'B', priority: 1, order_index: 2 }),
+      makeTask({ id: 'c', name: 'C', priority: 2, order_index: 0 }),
+    ];
+    const visible = [allItems[0], allItems[2], allItems[3]];
+
+    // Move B up past A in visible list: swaps their distinct order_index (2 <-> 0)
+    expect(computeSwapWithVisibleNeighbor(allItems, visible, 'b', 'up')).toEqual([
+      { id: 'b', order_index: 0 },
+      { id: 'a', order_index: 2 },
+    ]);
+
+    // Cannot move B down into priority 2 (C)
+    expect(computeSwapWithVisibleNeighbor(allItems, visible, 'b', 'down')).toEqual([]);
+
+    // Fallback when duplicate order_index values exist
+    const dupAll = [
+      makeTask({ id: 'x', name: 'X', priority: 1, order_index: 0 }),
+      makeTask({ id: 'y', name: 'Y', priority: 1, order_index: 0 }),
+    ];
+    expect(computeSwapWithVisibleNeighbor(dupAll, dupAll, 'y', 'up')).toEqual([
+      { id: 'x', order_index: 1 },
+    ]);
   });
 });

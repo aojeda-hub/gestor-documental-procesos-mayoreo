@@ -14,6 +14,7 @@ import {
 } from 'lucide-react';
 import type { Project, ProjectPhase } from '@/types/database';
 import { SILO_LABELS } from '@/types/database';
+import { TASK_PRIORITY_META, normalizeTaskPriority } from '@/lib/taskUtils';
 
 interface ProjectSummaryDialogProps {
   open: boolean;
@@ -58,9 +59,12 @@ export function ProjectSummaryDialog({ open, onOpenChange, project }: ProjectSum
     <Dialog open={open} onOpenChange={onOpenChange}>
       <DialogContent className="max-w-3xl max-h-[90vh] overflow-y-auto p-6 rounded-lg">
         <DialogHeader className="space-y-2 border-b pb-4">
-          <div className="flex flex-wrap items-center gap-2 justify-between">
+          <div className="flex flex-wrap items-center gap-2">
             <Badge variant="outline" className="px-2.5 py-1 text-xs font-semibold uppercase tracking-wider bg-slate-50 dark:bg-slate-900">
               Silo: {SILO_LABELS[project.silo]}
+            </Badge>
+            <Badge variant="outline" className={`px-2.5 py-1 text-xs font-semibold ${TASK_PRIORITY_META[normalizeTaskPriority(project.priority)].badgeCls}`}>
+              Prioridad: {TASK_PRIORITY_META[normalizeTaskPriority(project.priority)].label}
             </Badge>
           </div>
           <DialogTitle className="text-2xl font-extrabold tracking-tight text-slate-900 dark:text-slate-50">

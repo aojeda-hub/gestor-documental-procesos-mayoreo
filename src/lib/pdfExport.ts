@@ -73,6 +73,7 @@ export interface ProjectRow {
   actual_progress: number | null;
   /** Estado ya traducido (p. ej. "En progreso"). */
   estado?: string;
+  priorityLabel?: string;
 }
 
 /**
@@ -95,6 +96,7 @@ export async function exportProjectsPDF(projects: ProjectRow[], silo: string, fi
       ? `${(p.actual_progress - p.planned_progress).toFixed(1)}%` : 'N/D';
     return [
       p.name,
+      p.priorityLabel || '-',
       SILO_LABELS[p.silo] || p.silo,
       p.estado || '-',
       p.phase,
@@ -106,14 +108,14 @@ export async function exportProjectsPDF(projects: ProjectRow[], silo: string, fi
 
   autoTable(doc, {
     startY: 34,
-    head: [['Proyecto', 'Silo', 'Estado', 'Fase', 'Inicio', 'Cierre', '% Plan', '% Real', 'Desv.']],
+    head: [['Proyecto', 'Prioridad', 'Silo', 'Estado', 'Fase', 'Inicio', 'Cierre', '% Plan', '% Real', 'Desv.']],
     body: rows,
     styles: { fontSize: 9, cellPadding: 2.5 },
     headStyles: { fillColor: [30, 41, 59], textColor: 255, fontStyle: 'bold' },
     alternateRowStyles: { fillColor: [248, 250, 252] },
     columnStyles: {
-      0: { cellWidth: 65, fontStyle: 'bold' },
-      6: { halign: 'center' }, 7: { halign: 'center' }, 8: { halign: 'center' },
+      0: { cellWidth: 60, fontStyle: 'bold' },
+      7: { halign: 'center' }, 8: { halign: 'center' }, 9: { halign: 'center' },
     },
     margin: { left: PDF_MARGIN, right: PDF_MARGIN },
   });

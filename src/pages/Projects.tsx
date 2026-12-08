@@ -17,11 +17,19 @@ import {
 } from "@/components/ui/tooltip";
 import { useToast } from '@/hooks/use-toast';
 import { usePersistedState } from '@/hooks/usePersistedState';
-import { Plus, Edit2, Trash2, ListChecks, ArrowUpDown, CalendarRange, Rocket, FileCheck2, Paperclip, AlertCircle, Fish, ClipboardList, MoreVertical, FileDown, Loader2 } from 'lucide-react';
+import { Plus, Edit2, Trash2, ListChecks, ArrowUp, ArrowDown, CalendarRange, Rocket, FileCheck2, Paperclip, AlertCircle, Fish, ClipboardList, MoreVertical, FileDown, Loader2 } from 'lucide-react';
 import { CertificaERPDialog } from '@/components/certifica-erp/CertificaERPDialog';
-import type { Project, ProjectEstado, ProjectTask, ProjectPhase, SiloType, TaskDependency, ProyectoRiesgo, ProjectMilestone, ObjetivoEstrategico } from '@/types/database';
+import type { Project, ProjectEstado, ProjectTask, ProjectPhase, SiloType, TaskDependency, ProyectoRiesgo, ProjectMilestone, ObjetivoEstrategico, TaskPriority } from '@/types/database';
 import { calculateProjectScheduleVariance, VARIANCE_STATUS_META } from '@/lib/baselineUtils';
-import { calculateMainTasksAverageProgress } from '@/lib/taskUtils';
+import {
+  TASK_PRIORITY_META,
+  TASK_PRIORITY_OPTIONS,
+  calculateMainTasksAverageProgress,
+  compareTasksByPriorityAndOrder,
+  computeSwapWithVisibleNeighbor,
+  getNextOrderIndexForPriority,
+  normalizeTaskPriority,
+} from '@/lib/taskUtils';
 import { ensureProjectMilestones } from '@/lib/milestoneDefaults';
 import { SILO_LABELS, OBJETIVO_COLOR_CLASSES } from '@/types/database';
 import { ProjectFormDialog } from '@/components/projects/ProjectFormDialog';
@@ -80,6 +88,7 @@ export default function Projects() {
   const [objetivos, setObjetivos] = useState<ObjetivoEstrategico[]>([]);
   const [loading, setLoading] = useState(true);
   const [filterSilo, setFilterSilo] = usePersistedState('projects.filterSilo', 'all');
+  const [filterPriority, setFilterPriority] = usePersistedState('projects.filterPriority', 'all');
   const [filterEstado, setFilterEstado] = usePersistedState<'all' | ProjectEstado>('projects.filterEstado', 'all');
   const [search, setSearch] = usePersistedState('projects.search', '');
   const [activeTab, setActiveTab] = usePersistedState('projects.activeTab', 'tabla');
@@ -139,6 +148,8 @@ export default function Projects() {
       const { data: projectsData, error: projectsError } = await supabase
         .from('projects')
         .select('*')
+        .order('priority', { ascending: true })
+        .order('order_index', { ascending: true })
         .order('created_at', { ascending: false });
 
       if (projectsError) throw projectsError;
@@ -241,10 +252,11 @@ export default function Projects() {
     fetchProjects();
   };
 
-  // Base para los chips de estado: respeta silo/búsqueda ya activos, pero no
-  // el estado (así el contador de cada chip refleja el resto de filtros).
+  // Base para los chips de estado: respeta silo/prioridad/búsqueda ya activos,
+  // pero no el estado (así el contador de cada chip refleja el resto de filtros).
   const bySiloYBusqueda = projects.filter(p => {
     if (filterSilo !== 'all' && p.silo !== filterSilo) return false;
+    if (filterPriority !== 'all' && normalizeTaskPriority(p.priority) !== Number(filterPriority)) return false;
     if (search && !p.name.toLowerCase().includes(search.toLowerCase())) return false;
     return true;
   });
@@ -253,10 +265,65 @@ export default function Projects() {
     return acc;
   }, {} as Record<ProjectEstado, number>);
 
-  const filtered = bySiloYBusqueda.filter(p => {
-    if (filterEstado !== 'all' && (p.estado || 'en_progreso') !== filterEstado) return false;
-    return true;
-  });
+  const filtered = bySiloYBusqueda
+    .filter(p => {
+      if (filterEstado !== 'all' && (p.estado || 'en_progreso') !== filterEstado) return false;
+      return true;
+    })
+    .sort(compareTasksByPriorityAndOrder);
+
+  const updateProjectPriority = async (project: Project, newPriority: TaskPriority) => {
+    if (!canEditProject(project)) return;
+    const priority = normalizeTaskPriority(newPriority);
+    if (normalizeTaskPriority(project.priority) === priority) return;
+
+    const siblings = projects.filter(p => p.id !== project.id);
+    const nextOrder = getNextOrderIndexForPriority(siblings, priority);
+    const prevProjects = projects;
+
+    setProjects(curr =>
+      curr
+        .map(p => (p.id === project.id ? { ...p, priority, order_index: nextOrder } : p))
+        .sort(compareTasksByPriorityAndOrder)
+    );
+
+    const { error } = await supabase
+      .from('projects')
+      .update({ priority, order_index: nextOrder })
+      .eq('id', project.id);
+
+    if (error) {
+      setProjects(prevProjects);
+      toast({ title: 'No se pudo actualizar la prioridad', description: error.message, variant: 'destructive' });
+    }
+  };
+
+  const moveProject = async (project: Project, direction: 'up' | 'down') => {
+    if (!canEditProject(project)) return;
+    const updates = computeSwapWithVisibleNeighbor(projects, filtered, project.id, direction);
+    if (updates.length === 0) return;
+
+    const orderMap = new Map(updates.map(u => [u.id, u.order_index]));
+    const prevProjects = projects;
+    setProjects(curr =>
+      curr
+        .map(p => (orderMap.has(p.id) ? { ...p, order_index: orderMap.get(p.id)! } : p))
+        .sort(compareTasksByPriorityAndOrder)
+    );
+
+    try {
+      const results = await Promise.all(
+        updates.map(u =>
+          supabase.from('projects').update({ order_index: u.order_index }).eq('id', u.id)
+        )
+      );
+      const firstErr = results.find(r => r.error)?.error;
+      if (firstErr) throw firstErr;
+    } catch (err: any) {
+      setProjects(prevProjects);
+      toast({ title: 'No se pudo reordenar el proyecto', description: err.message, variant: 'destructive' });
+    }
+  };
 
   const [exportando, setExportando] = useState(false);
   const descargarPDF = async () => {
@@ -264,10 +331,15 @@ export default function Projects() {
     try {
       const filtros = [
         filterEstado === 'all' ? 'Todos los estados' : ESTADO_LABEL[filterEstado],
+        ...(filterPriority !== 'all' ? [`Prioridad: ${TASK_PRIORITY_META[Number(filterPriority) as TaskPriority].label}`] : []),
         ...(search.trim() ? [`Búsqueda: "${search.trim()}"`] : []),
       ];
       await exportProjectsPDF(
-        filtered.map(p => ({ ...p, estado: ESTADO_LABEL_SINGULAR[(p.estado || 'en_progreso') as ProjectEstado] })),
+        filtered.map(p => ({
+          ...p,
+          priorityLabel: TASK_PRIORITY_META[normalizeTaskPriority(p.priority)].label,
+          estado: ESTADO_LABEL_SINGULAR[(p.estado || 'en_progreso') as ProjectEstado],
+        })),
         filterSilo,
         filtros,
       );
@@ -293,6 +365,15 @@ export default function Projects() {
             <SelectContent>
               <SelectItem value="all">Todos los silos</SelectItem>
               {Object.entries(SILO_LABELS).filter(([k]) => k !== 'sinsilo' && k !== 'datos_maestros').map(([k, v]) => <SelectItem key={k} value={k}>{v}</SelectItem>)}
+            </SelectContent>
+          </Select>
+          <Select value={filterPriority} onValueChange={setFilterPriority}>
+            <SelectTrigger className="w-[185px]"><SelectValue placeholder="Todas las prioridades" /></SelectTrigger>
+            <SelectContent>
+              <SelectItem value="all">Todas las prioridades</SelectItem>
+              {TASK_PRIORITY_OPTIONS.map(p => (
+                <SelectItem key={p} value={String(p)}>{TASK_PRIORITY_META[p].label}</SelectItem>
+              ))}
             </SelectContent>
           </Select>
         </div>
@@ -353,6 +434,7 @@ export default function Projects() {
             <TableHeader>
               <TableRow>
                 <TableHead>Nombre del Proyecto</TableHead>
+                <TableHead className="w-[84px]">Prioridad</TableHead>
                 <TableHead>Objetivo Estratégico</TableHead>
                 <TableHead>Silo</TableHead>
                 <TableHead>Estado</TableHead>
@@ -367,10 +449,17 @@ export default function Projects() {
             </TableHeader>
             <TableBody>
               {loading ? (
-                <TableRow><TableCell colSpan={11} className="text-center py-8 text-muted-foreground">Cargando...</TableCell></TableRow>
+                <TableRow><TableCell colSpan={12} className="text-center py-8 text-muted-foreground">Cargando...</TableCell></TableRow>
               ) : filtered.length === 0 ? (
-                <TableRow><TableCell colSpan={11} className="text-center py-8 text-muted-foreground">No se encontraron proyectos.</TableCell></TableRow>
-              ) : filtered.map(project => {
+                <TableRow><TableCell colSpan={12} className="text-center py-8 text-muted-foreground">No se encontraron proyectos.</TableCell></TableRow>
+              ) : filtered.map((project, idx) => {
+                const prio = normalizeTaskPriority(project.priority);
+                const prioMeta = TASK_PRIORITY_META[prio];
+                const canEditThis = canEditProject(project);
+                const prevProject = idx > 0 ? filtered[idx - 1] : null;
+                const nextProject = idx < filtered.length - 1 ? filtered[idx + 1] : null;
+                const canMoveUp = !!prevProject && normalizeTaskPriority(prevProject.priority) === prio && canEditThis && canEditProject(prevProject);
+                const canMoveDown = !!nextProject && normalizeTaskPriority(nextProject.priority) === prio && canEditThis && canEditProject(nextProject);
                 const objetivo = project.objetivo_estrategico_id ? objetivoById.get(project.objetivo_estrategico_id) : undefined;
                 const objetivoColors = objetivo ? OBJETIVO_COLOR_CLASSES[objetivo.color] : undefined;
                 const planned = project.planned_progress as number | null;
@@ -402,6 +491,27 @@ export default function Projects() {
                       >
                         {project.name}
                       </button>
+                    </TableCell>
+                    <TableCell>
+                      {canEditThis ? (
+                        <Select
+                          value={String(prio)}
+                          onValueChange={v => updateProjectPriority(project, Number(v) as TaskPriority)}
+                        >
+                          <SelectTrigger className={`h-7 px-2 text-xs font-semibold border w-[64px] ${prioMeta.badgeCls}`}>
+                            <SelectValue />
+                          </SelectTrigger>
+                          <SelectContent>
+                            {TASK_PRIORITY_OPTIONS.map(p => (
+                              <SelectItem key={p} value={String(p)}>{TASK_PRIORITY_META[p].label}</SelectItem>
+                            ))}
+                          </SelectContent>
+                        </Select>
+                      ) : (
+                        <Badge variant="outline" className={`text-[11px] font-medium whitespace-nowrap ${prioMeta.badgeCls}`}>
+                          {prioMeta.label}
+                        </Badge>
+                      )}
                     </TableCell>
                     <TableCell>
                       {objetivo ? (
@@ -468,10 +578,35 @@ export default function Projects() {
                       ) : ND}
                     </TableCell>
                     <TableCell className="text-right">
-                      <DropdownMenu>
-                        <DropdownMenuTrigger asChild>
-                          <Button size="sm" variant="ghost" className="relative h-8 w-8 p-0">
-                            <MoreVertical className="h-4 w-4" />
+                      <div className="inline-flex items-center justify-end gap-0.5">
+                        {canEditThis && (
+                          <>
+                            <Button
+                              size="icon"
+                              variant="ghost"
+                              className="h-7 w-7"
+                              disabled={!canMoveUp}
+                              onClick={() => moveProject(project, 'up')}
+                              title={canMoveUp ? 'Subir dentro de su prioridad' : 'Ya está al inicio de su prioridad'}
+                            >
+                              <ArrowUp className="h-3.5 w-3.5 text-muted-foreground" />
+                            </Button>
+                            <Button
+                              size="icon"
+                              variant="ghost"
+                              className="h-7 w-7"
+                              disabled={!canMoveDown}
+                              onClick={() => moveProject(project, 'down')}
+                              title={canMoveDown ? 'Bajar dentro de su prioridad' : 'Ya está al final de su prioridad'}
+                            >
+                              <ArrowDown className="h-3.5 w-3.5 text-muted-foreground" />
+                            </Button>
+                          </>
+                        )}
+                        <DropdownMenu>
+                          <DropdownMenuTrigger asChild>
+                            <Button size="sm" variant="ghost" className="relative h-8 w-8 p-0">
+                              <MoreVertical className="h-4 w-4" />
                             {(!!seguimientosPendientes.get(project.id) || !!certAbiertas.get(project.id)) && (
                               <span className="absolute top-1 right-1 h-2 w-2 rounded-full bg-rose-500" />
                             )}
@@ -538,7 +673,8 @@ export default function Projects() {
                             </DropdownMenuItem>
                           )}
                         </DropdownMenuContent>
-                      </DropdownMenu>
+                        </DropdownMenu>
+                      </div>
                     </TableCell>
                   </TableRow>
                 );
@@ -554,6 +690,7 @@ export default function Projects() {
         open={formDialogOpen} 
         onOpenChange={setFormDialogOpen}
         project={selectedProject}
+        existingProjects={projects}
         onSave={fetchProjects}
       />
 

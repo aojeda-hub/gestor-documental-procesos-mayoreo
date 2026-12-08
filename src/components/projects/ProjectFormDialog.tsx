@@ -9,12 +9,20 @@ import { Textarea } from '@/components/ui/textarea';
 import { useToast } from '@/hooks/use-toast';
 import { useAuth } from '@/hooks/useAuth';
 import { SILO_LABELS } from '@/types/database';
-import type { Project, ProjectEstado, SiloType, ObjetivoEstrategico } from '@/types/database';
+import type { Project, ProjectEstado, SiloType, ObjetivoEstrategico, TaskPriority } from '@/types/database';
+import {
+  DEFAULT_TASK_PRIORITY,
+  TASK_PRIORITY_META,
+  TASK_PRIORITY_OPTIONS,
+  getNextOrderIndexForPriority,
+  normalizeTaskPriority,
+} from '@/lib/taskUtils';
 
 interface ProjectFormDialogProps {
   open: boolean;
   onOpenChange: (open: boolean) => void;
   project: Project | null;
+  existingProjects?: Project[];
   onSave: () => void;
 }
 
@@ -45,11 +53,11 @@ const emptyForm = {
   goal: '',
   specific_goals: [] as string[],
   responsible: '',
-  priority: 'Media',
+  priority: DEFAULT_TASK_PRIORITY as TaskPriority,
   objetivo_estrategico_id: '',
 };
 
-export function ProjectFormDialog({ open, onOpenChange, project, onSave }: ProjectFormDialogProps) {
+export function ProjectFormDialog({ open, onOpenChange, project, existingProjects = [], onSave }: ProjectFormDialogProps) {
   const { toast } = useToast();
   const { user } = useAuth();
   const [loading, setLoading] = useState(false);
@@ -77,7 +85,7 @@ export function ProjectFormDialog({ open, onOpenChange, project, onSave }: Proje
         goal: project.goal || '',
         specific_goals: project.specific_goals || [],
         responsible: project.responsible || '',
-        priority: project.priority || 'Media',
+        priority: normalizeTaskPriority(project.priority),
         objetivo_estrategico_id: project.objetivo_estrategico_id || '',
       });
     } else {
@@ -90,8 +98,10 @@ export function ProjectFormDialog({ open, onOpenChange, project, onSave }: Proje
   const handleSave = async () => {
     setLoading(true);
     try {
-      const payload = {
+      const priority = normalizeTaskPriority(form.priority);
+      const payload: Record<string, any> = {
         ...form,
+        priority,
         specific_goals: form.specific_goals.map(g => g.trim()).filter(Boolean),
         objetivo_estrategico_id: form.objetivo_estrategico_id || null,
         stop_reason: form.stop_reason.trim() || null,
@@ -99,9 +109,16 @@ export function ProjectFormDialog({ open, onOpenChange, project, onSave }: Proje
       let error;
 
       if (project) {
+        if (priority !== normalizeTaskPriority(project.priority)) {
+          payload.order_index = getNextOrderIndexForPriority(
+            existingProjects.filter(p => p.id !== project.id),
+            priority
+          );
+        }
         ({ error } = await supabase.from('projects').update(payload).eq('id', project.id));
       } else {
-        ({ error } = await supabase.from('projects').insert({ ...payload, created_by: user?.id }));
+        payload.order_index = getNextOrderIndexForPriority(existingProjects, priority);
+        ({ error } = await supabase.from('projects').insert({ ...payload, created_by: user?.id } as any));
       }
 
       if (error) throw error;
@@ -160,29 +177,42 @@ export function ProjectFormDialog({ open, onOpenChange, project, onSave }: Proje
             </div>
           </div>
 
-          <div className="space-y-2">
-            <Label>Estado del Proyecto</Label>
-            <Select value={form.estado} onValueChange={v => setField('estado', v as ProjectEstado)}>
-              <SelectTrigger><SelectValue /></SelectTrigger>
-              <SelectContent>
-                {ESTADOS.map(e => <SelectItem key={e} value={e}>{ESTADO_LABEL[e]}</SelectItem>)}
-              </SelectContent>
-            </Select>
-            {(form.estado === 'cancelado' || form.estado === 'detenido') && (
-              <div className="space-y-2 pt-1">
-                <Label htmlFor="stop_reason">
-                  Motivo de {form.estado === 'cancelado' ? 'la cancelación' : 'la detención'}
-                </Label>
-                <Textarea
-                  id="stop_reason"
-                  value={form.stop_reason}
-                  onChange={e => setField('stop_reason', e.target.value)}
-                  placeholder="¿Por qué se cancela/detiene este proyecto?"
-                  className="h-20"
-                />
-              </div>
-            )}
+          <div className="grid grid-cols-2 gap-4">
+            <div className="space-y-2">
+              <Label>Estado del Proyecto</Label>
+              <Select value={form.estado} onValueChange={v => setField('estado', v as ProjectEstado)}>
+                <SelectTrigger><SelectValue /></SelectTrigger>
+                <SelectContent>
+                  {ESTADOS.map(e => <SelectItem key={e} value={e}>{ESTADO_LABEL[e]}</SelectItem>)}
+                </SelectContent>
+              </Select>
+            </div>
+            <div className="space-y-2">
+              <Label>Prioridad (0 a 3)</Label>
+              <Select value={String(form.priority)} onValueChange={v => setField('priority', Number(v) as TaskPriority)}>
+                <SelectTrigger><SelectValue /></SelectTrigger>
+                <SelectContent>
+                  {TASK_PRIORITY_OPTIONS.map(p => (
+                    <SelectItem key={p} value={String(p)}>{TASK_PRIORITY_META[p].label}</SelectItem>
+                  ))}
+                </SelectContent>
+              </Select>
+            </div>
           </div>
+          {(form.estado === 'cancelado' || form.estado === 'detenido') && (
+            <div className="space-y-2">
+              <Label htmlFor="stop_reason">
+                Motivo de {form.estado === 'cancelado' ? 'la cancelación' : 'la detención'}
+              </Label>
+              <Textarea
+                id="stop_reason"
+                value={form.stop_reason}
+                onChange={e => setField('stop_reason', e.target.value)}
+                placeholder="¿Por qué se cancela/detiene este proyecto?"
+                className="h-20"
+              />
+            </div>
+          )}
 
           <div className="space-y-2">
             <Label>Objetivo Estratégico al que impacta *</Label>

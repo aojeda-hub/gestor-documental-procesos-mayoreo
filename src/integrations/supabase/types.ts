@@ -1627,9 +1627,10 @@ export type Database = {
           kickoff_data: Json | null
           name: string
           objetivo_estrategico_id: string | null
+          order_index: number
           phase: string
           planned_progress: number
-          priority: string | null
+          priority: number
           responsible: string | null
           silo: string
           specific_goals: string[] | null
@@ -1649,9 +1650,10 @@ export type Database = {
           kickoff_data?: Json | null
           name: string
           objetivo_estrategico_id?: string | null
+          order_index?: number
           phase?: string
           planned_progress?: number
-          priority?: string | null
+          priority?: number
           responsible?: string | null
           silo: string
           specific_goals?: string[] | null
@@ -1671,9 +1673,10 @@ export type Database = {
           kickoff_data?: Json | null
           name?: string
           objetivo_estrategico_id?: string | null
+          order_index?: number
           phase?: string
           planned_progress?: number
-          priority?: string | null
+          priority?: number
           responsible?: string | null
           silo?: string
           specific_goals?: string[] | null

@@ -748,8 +748,8 @@ export function ProjectPhasesPanel({ open, onOpenChange, projectId, projectName,
                     <Label className="text-xs">Nueva tarea</Label>
                     <Input value={newTaskName} onChange={e => setNewTaskName(e.target.value)} onKeyDown={e => { if (e.key === 'Enter') addTask(); }} placeholder="Descripción..." />
                   </div>
-                  <div className="w-full sm:w-[135px] space-y-1">
-                    <Label className="text-xs">Prioridad (0-3)</Label>
+                  <div className="w-full sm:w-[110px] space-y-1">
+                    <Label className="text-xs">Prioridad</Label>
                     <Select value={String(newTaskPriority)} onValueChange={v => setNewTaskPriority(Number(v) as TaskPriority)}>
                       <SelectTrigger><SelectValue /></SelectTrigger>
                       <SelectContent>
@@ -786,7 +786,7 @@ export function ProjectPhasesPanel({ open, onOpenChange, projectId, projectName,
                     <TableRow>
                       <TableHead className="w-[38px]"></TableHead>
                       <TableHead>Tarea</TableHead>
-                      <TableHead className="w-[124px]">Prioridad</TableHead>
+                      <TableHead className="w-[82px]">Prioridad</TableHead>
                       <TableHead className="w-[170px]">Responsable</TableHead>
                       <TableHead className="w-[94px]">Inicio</TableHead>
                       <TableHead className="w-[94px]">Fin</TableHead>
@@ -1002,7 +1002,7 @@ export function ProjectPhasesPanel({ open, onOpenChange, projectId, projectName,
                                   value={String(prio)}
                                   onValueChange={v => updateTaskPriority(task, Number(v) as TaskPriority)}
                                 >
-                                  <SelectTrigger className={`h-7 px-2 text-[11px] font-medium border ${prioMeta.badgeCls}`}>
+                                  <SelectTrigger className={`h-7 px-2 text-xs font-semibold border w-[64px] ${prioMeta.badgeCls}`}>
                                     <SelectValue />
                                   </SelectTrigger>
                                   <SelectContent>
@@ -1191,7 +1191,7 @@ export function ProjectPhasesPanel({ open, onOpenChange, projectId, projectName,
                                   value={String(newSubtaskPriority)}
                                   onValueChange={v => setNewSubtaskPriority(Number(v) as TaskPriority)}
                                 >
-                                  <SelectTrigger className="h-8 w-[125px] text-xs bg-background">
+                                  <SelectTrigger className="h-8 w-[76px] text-xs bg-background">
                                     <SelectValue />
                                   </SelectTrigger>
                                   <SelectContent>

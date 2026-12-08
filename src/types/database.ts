@@ -273,7 +273,8 @@ export interface Project {
   goal?: string | null;
   specific_goals?: string[] | null;
   responsible?: string | null;
-  priority?: string | null;
+  priority: TaskPriority;
+  order_index: number;
   kickoff_data?: any | null;
   baseline_captured_at?: string | null;
   objetivo_estrategico_id?: string | null;
