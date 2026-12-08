@@ -278,11 +278,14 @@ export function ProjectRiskFormDialog({
                   <SelectTrigger className="h-8 text-xs"><SelectValue placeholder="General / Ninguna" /></SelectTrigger>
                   <SelectContent>
                     <SelectItem value="none">Afecta a toda la fase / General</SelectItem>
-                    {filteredTasks.map(t => (
-                      <SelectItem key={t.id} value={t.id}>
-                        {t.phase}: {t.name}
-                      </SelectItem>
-                    ))}
+                    {filteredTasks.map(t => {
+                      const parent = t.parent_task_id ? tasks.find(p => p.id === t.parent_task_id) : null;
+                      return (
+                        <SelectItem key={t.id} value={t.id}>
+                          {t.phase}: {parent ? `${parent.name} › ` : ''}{t.name}
+                        </SelectItem>
+                      );
+                    })}
                   </SelectContent>
                 </Select>
               </div>

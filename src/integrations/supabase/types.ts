@@ -1536,8 +1536,11 @@ export type Database = {
           end_date: string | null
           id: string
           name: string
+          order_index: number
+          parent_task_id: string | null
           phase: string
           phase_id: string | null
+          priority: number
           progress_percent: number
           project_id: string
           start_date: string | null
@@ -1554,8 +1557,11 @@ export type Database = {
           end_date?: string | null
           id?: string
           name: string
+          order_index?: number
+          parent_task_id?: string | null
           phase?: string
           phase_id?: string | null
+          priority?: number
           progress_percent?: number
           project_id: string
           start_date?: string | null
@@ -1572,8 +1578,11 @@ export type Database = {
           end_date?: string | null
           id?: string
           name?: string
+          order_index?: number
+          parent_task_id?: string | null
           phase?: string
           phase_id?: string | null
+          priority?: number
           progress_percent?: number
           project_id?: string
           start_date?: string | null
@@ -1582,6 +1591,13 @@ export type Database = {
           weight?: number
         }
         Relationships: [
+          {
+            foreignKeyName: "project_tasks_parent_task_id_fkey"
+            columns: ["parent_task_id"]
+            isOneToOne: false
+            referencedRelation: "project_tasks"
+            referencedColumns: ["id"]
+          },
           {
             foreignKeyName: "project_tasks_phase_id_fkey"
             columns: ["phase_id"]

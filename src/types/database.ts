@@ -343,12 +343,17 @@ export const OBJETIVO_COLOR_CLASSES: Record<string, {
   },
 };
 
+export type TaskPriority = 0 | 1 | 2 | 3;
+
 export interface ProjectTask {
   id: string;
   project_id: string;
   phase_id: string | null;
+  parent_task_id?: string | null;
   name: string;
   phase: string;
+  priority: TaskPriority;
+  order_index: number;
   weight: number;
   status: 'Pendiente' | 'En Progreso' | 'Completada';
   actual_progress: number;

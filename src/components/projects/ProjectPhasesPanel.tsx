@@ -11,15 +11,25 @@ import { Badge } from '@/components/ui/badge';
 import { Progress } from '@/components/ui/progress';
 import { useToast } from '@/hooks/use-toast';
 import {
-  Plus, Trash2, CheckCircle2, Circle, Lock, PlayCircle, ChevronRight, Pencil, UserPlus, User as UserIcon, Check, AlertTriangle, ShieldAlert, Flag, GitBranch, Zap, CalendarRange,
+  Plus, Trash2, CheckCircle2, Circle, Lock, PlayCircle, ChevronRight, ChevronDown, Pencil, UserPlus, User as UserIcon, Check, AlertTriangle, ShieldAlert, Flag, GitBranch, Zap, CalendarRange, ArrowUp, ArrowDown, CornerDownRight, ListPlus, X,
 } from 'lucide-react';
 import { Popover, PopoverContent, PopoverTrigger } from '@/components/ui/popover';
 import { Command, CommandEmpty, CommandGroup, CommandInput, CommandItem, CommandList } from '@/components/ui/command';
-import type { ProjectTask, ProjectPhase, PhaseStatus, ProyectoRiesgo, ProjectMilestone, TaskDependency } from '@/types/database';
+import type { ProjectTask, ProjectPhase, PhaseStatus, ProyectoRiesgo, ProjectMilestone, TaskDependency, TaskPriority } from '@/types/database';
 import { calcularNivelRiesgo, NIVEL_META } from '@/lib/riskUtils';
 import { ensureProjectMilestones } from '@/lib/milestoneDefaults';
 import { getBlockingDependencies } from '@/lib/dependencyUtils';
 import { calculateCriticalPath } from '@/lib/criticalPathUtils';
+import {
+  DEFAULT_TASK_PRIORITY,
+  TASK_PRIORITY_META,
+  TASK_PRIORITY_OPTIONS,
+  calculateMainTasksAverageProgress,
+  computeReorderedPriorityGroup,
+  getNextOrderIndexForPriority,
+  normalizeTaskPriority,
+  organizeTasksHierarchy,
+} from '@/lib/taskUtils';
 import { ProjectRisksDialog } from './ProjectRisksDialog';
 import { ProjectMilestonesDialog } from './ProjectMilestonesDialog';
 import { ProjectDependenciesDialog } from './ProjectDependenciesDialog';
@@ -68,8 +78,16 @@ export function ProjectPhasesPanel({ open, onOpenChange, projectId, projectName,
   const [newTaskName, setNewTaskName] = useState('');
   const [newTaskStart, setNewTaskStart] = useState('');
   const [newTaskEnd, setNewTaskEnd] = useState('');
+  const [newTaskPriority, setNewTaskPriority] = useState<TaskPriority>(DEFAULT_TASK_PRIORITY);
+  const [addingSubtaskFor, setAddingSubtaskFor] = useState<string | null>(null);
+  const [newSubtaskName, setNewSubtaskName] = useState('');
+  const [newSubtaskStart, setNewSubtaskStart] = useState('');
+  const [newSubtaskEnd, setNewSubtaskEnd] = useState('');
+  const [newSubtaskPriority, setNewSubtaskPriority] = useState<TaskPriority>(DEFAULT_TASK_PRIORITY);
+  const [collapsedParents, setCollapsedParents] = useState<Record<string, boolean>>({});
+  const [taskPendingDelete, setTaskPendingDelete] = useState<TaskWithAssignee | null>(null);
   const [editTask, setEditTask] = useState<TaskWithAssignee | null>(null);
-  const [editForm, setEditForm] = useState({ name: '', start_date: '', end_date: '' });
+  const [editForm, setEditForm] = useState({ name: '', start_date: '', end_date: '', priority: DEFAULT_TASK_PRIORITY as TaskPriority });
 
   // Modals State
   const [risksDialogOpen, setRisksDialogOpen] = useState(false);
@@ -106,7 +124,12 @@ export function ProjectPhasesPanel({ open, onOpenChange, projectId, projectName,
       }
 
       const { data: tk, error: e2 } = await supabase
-        .from('project_tasks').select('*').eq('project_id', projectId).order('created_at');
+        .from('project_tasks')
+        .select('*')
+        .eq('project_id', projectId)
+        .order('priority', { ascending: true })
+        .order('order_index', { ascending: true })
+        .order('created_at', { ascending: true });
       if (e2) throw e2;
 
       setPhases((ph || []) as ProjectPhase[]);
@@ -164,7 +187,11 @@ export function ProjectPhasesPanel({ open, onOpenChange, projectId, projectName,
     // Al abrir el panel (o cambiar de proyecto) sí se muestra la carga inicial.
     hasLoadedRef.current = false;
     if (open && projectId) fetchData();
-    if (!open) setSelectedPhaseId(null);
+    if (!open) {
+      setSelectedPhaseId(null);
+      setAddingSubtaskFor(null);
+      setTaskPendingDelete(null);
+    }
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [open, projectId]);
 
@@ -174,14 +201,17 @@ export function ProjectPhasesPanel({ open, onOpenChange, projectId, projectName,
     [tasks, selectedPhaseId]
   );
 
-  // Avance = promedio simple del avance de las tareas: todas valen igual
-  // (se retiró el "peso" de las tareas para que el módulo sea más sencillo).
-  const promedioAvance = (ts: ProjectTask[]) =>
-    ts.length === 0 ? null : ts.reduce((s, t) => s + Number(t.progress_percent ?? 0), 0) / ts.length;
+  const { mainTasks: orderedMainTasks, subtasksByParent } = useMemo(
+    () => organizeTasksHierarchy(selectedPhaseTasks),
+    [selectedPhaseTasks]
+  );
 
-  const calcPhaseProgress = (phaseId: string) => promedioAvance(tasks.filter(t => t.phase_id === phaseId));
+  // Avance = promedio simple de las tareas principales (si una tarea principal
+  // tiene subtareas, su avance refleja el promedio de sus subtareas).
+  const calcPhaseProgress = (phaseId: string) =>
+    calculateMainTasksAverageProgress(tasks.filter(t => t.phase_id === phaseId));
 
-  const projectProgress = useMemo(() => promedioAvance(tasks), [tasks]);
+  const projectProgress = useMemo(() => calculateMainTasksAverageProgress(tasks), [tasks]);
 
   const activeRisksCount = riesgosList.filter(r => r.estado === 'Activo').length;
   const pendingMilestonesCount = milestones.filter(m => !m.completado).length;
@@ -200,11 +230,16 @@ export function ProjectPhasesPanel({ open, onOpenChange, projectId, projectName,
   const addTask = async () => {
     if (!selectedPhase || !canEditPhase(selectedPhase) || !newTaskName.trim()) return;
     try {
+      const priority = normalizeTaskPriority(newTaskPriority);
+      const nextOrder = getNextOrderIndexForPriority(orderedMainTasks, priority);
       const { error } = await supabase.from('project_tasks').insert({
         project_id: projectId,
         phase_id: selectedPhase.id,
         phase: selectedPhase.name,
+        parent_task_id: null,
         name: newTaskName.trim(),
+        priority,
+        order_index: nextOrder,
         weight: 1,
         status: 'Pendiente',
         progress_percent: 0,
@@ -213,10 +248,114 @@ export function ProjectPhasesPanel({ open, onOpenChange, projectId, projectName,
       });
       if (error) throw error;
       setNewTaskName(''); setNewTaskStart(''); setNewTaskEnd('');
+      setNewTaskPriority(DEFAULT_TASK_PRIORITY);
       fetchData();
       onTasksChange();
     } catch (err: any) {
       toast({ title: 'Error', description: err.message, variant: 'destructive' });
+    }
+  };
+
+  const openSubtaskForm = (parentTask: TaskWithAssignee) => {
+    if (!canEditPhase(selectedPhase)) return;
+    setCollapsedParents(prev => ({ ...prev, [parentTask.id]: false }));
+    setAddingSubtaskFor(parentTask.id);
+    setNewSubtaskName('');
+    setNewSubtaskStart('');
+    setNewSubtaskEnd('');
+    setNewSubtaskPriority(DEFAULT_TASK_PRIORITY);
+  };
+
+  const cancelSubtaskForm = () => {
+    setAddingSubtaskFor(null);
+    setNewSubtaskName('');
+    setNewSubtaskStart('');
+    setNewSubtaskEnd('');
+    setNewSubtaskPriority(DEFAULT_TASK_PRIORITY);
+  };
+
+  const addSubtask = async (parentTask: TaskWithAssignee) => {
+    if (!selectedPhase || !canEditPhase(selectedPhase) || !newSubtaskName.trim()) return;
+    try {
+      const priority = normalizeTaskPriority(newSubtaskPriority);
+      const siblings = subtasksByParent[parentTask.id] || [];
+      const nextOrder = getNextOrderIndexForPriority(siblings, priority);
+      const { error } = await supabase.from('project_tasks').insert({
+        project_id: projectId,
+        phase_id: selectedPhase.id,
+        phase: selectedPhase.name,
+        parent_task_id: parentTask.id,
+        name: newSubtaskName.trim(),
+        priority,
+        order_index: nextOrder,
+        weight: 1,
+        status: 'Pendiente',
+        progress_percent: 0,
+        start_date: newSubtaskStart || null,
+        end_date: newSubtaskEnd || null,
+      });
+      if (error) throw error;
+      cancelSubtaskForm();
+      fetchData();
+      onTasksChange();
+    } catch (err: any) {
+      toast({ title: 'Error al crear subtarea', description: err.message, variant: 'destructive' });
+    }
+  };
+
+  const updateTaskPriority = async (task: TaskWithAssignee, newPriority: TaskPriority) => {
+    if (!canEditPhase(selectedPhase)) return;
+    const priority = normalizeTaskPriority(newPriority);
+    if (normalizeTaskPriority(task.priority) === priority) return;
+
+    const siblings = task.parent_task_id
+      ? (subtasksByParent[task.parent_task_id] || []).filter(t => t.id !== task.id)
+      : orderedMainTasks.filter(t => t.id !== task.id);
+    const nextOrder = getNextOrderIndexForPriority(siblings, priority);
+
+    const prevTasks = tasks;
+    setTasks(curr =>
+      curr.map(t => (t.id === task.id ? { ...t, priority, order_index: nextOrder } : t))
+    );
+
+    const { error } = await supabase
+      .from('project_tasks')
+      .update({ priority, order_index: nextOrder })
+      .eq('id', task.id);
+
+    if (error) {
+      setTasks(prevTasks);
+      toast({ title: 'No se pudo actualizar la prioridad', description: error.message, variant: 'destructive' });
+      return;
+    }
+    fetchData();
+  };
+
+  const moveTask = async (task: TaskWithAssignee, direction: 'up' | 'down') => {
+    if (!canEditPhase(selectedPhase)) return;
+    const siblings = task.parent_task_id
+      ? (subtasksByParent[task.parent_task_id] || [])
+      : orderedMainTasks;
+    const updates = computeReorderedPriorityGroup(siblings, task.id, direction);
+    if (updates.length === 0) return;
+
+    const orderMap = new Map(updates.map(u => [u.id, u.order_index]));
+    const prevTasks = tasks;
+    setTasks(curr =>
+      curr.map(t => (orderMap.has(t.id) ? { ...t, order_index: orderMap.get(t.id)! } : t))
+    );
+
+    try {
+      const results = await Promise.all(
+        updates.map(u =>
+          supabase.from('project_tasks').update({ order_index: u.order_index }).eq('id', u.id)
+        )
+      );
+      const firstErr = results.find(r => r.error)?.error;
+      if (firstErr) throw firstErr;
+    } catch (err: any) {
+      setTasks(prevTasks);
+      toast({ title: 'No se pudo reordenar la tarea', description: err.message, variant: 'destructive' });
     }
   };
 
@@ -245,10 +384,22 @@ export function ProjectPhasesPanel({ open, onOpenChange, projectId, projectName,
     onTasksChange();
   };
 
+  const requestDeleteTask = (task: TaskWithAssignee) => {
+    if (!canEditPhase(selectedPhase)) return;
+    const hasSubtasks = !task.parent_task_id && (subtasksByParent[task.id]?.length ?? 0) > 0;
+    if (hasSubtasks) {
+      setTaskPendingDelete(task);
+      return;
+    }
+    void deleteTask(task.id);
+  };
+
   const deleteTask = async (id: string) => {
     if (!canEditPhase(selectedPhase)) return;
     const { error } = await supabase.from('project_tasks').delete().eq('id', id);
     if (error) { toast({ title: 'Error', description: error.message, variant: 'destructive' }); return; }
+    setTaskPendingDelete(null);
+    if (addingSubtaskFor === id) cancelSubtaskForm();
     fetchData();
     onTasksChange();
   };
@@ -303,16 +454,27 @@ export function ProjectPhasesPanel({ open, onOpenChange, projectId, projectName,
       name: task.name,
       start_date: task.start_date || '',
       end_date: task.end_date || '',
+      priority: normalizeTaskPriority(task.priority),
     });
   };
 
   const saveEdit = async () => {
     if (!editTask) return;
-    const { error } = await supabase.from('project_tasks').update({
+    const nextPriority = normalizeTaskPriority(editForm.priority);
+    const prevPriority = normalizeTaskPriority(editTask.priority);
+    const patch: Record<string, any> = {
       name: editForm.name.trim(),
       start_date: editForm.start_date || null,
       end_date: editForm.end_date || null,
-    }).eq('id', editTask.id);
+      priority: nextPriority,
+    };
+    if (nextPriority !== prevPriority) {
+      const siblings = editTask.parent_task_id
+        ? (subtasksByParent[editTask.parent_task_id] || []).filter(t => t.id !== editTask.id)
+        : orderedMainTasks.filter(t => t.id !== editTask.id);
+      patch.order_index = getNextOrderIndexForPriority(siblings, nextPriority);
+    }
+    const { error } = await supabase.from('project_tasks').update(patch).eq('id', editTask.id);
     if (error) { toast({ title: 'Error', description: error.message, variant: 'destructive' }); return; }
     setEditTask(null);
     fetchData();
@@ -581,20 +743,31 @@ export function ProjectPhasesPanel({ open, onOpenChange, projectId, projectName,
               </div>
 
               {canEditPhase(selectedPhase) && (
-                <div className="grid grid-cols-12 gap-2 items-end bg-muted/30 p-3 rounded-lg border">
-                  <div className="col-span-6 space-y-1">
+                <div className="flex flex-wrap lg:flex-nowrap gap-2 items-end bg-muted/30 p-3 rounded-lg border">
+                  <div className="flex-1 min-w-[200px] space-y-1">
                     <Label className="text-xs">Nueva tarea</Label>
                     <Input value={newTaskName} onChange={e => setNewTaskName(e.target.value)} onKeyDown={e => { if (e.key === 'Enter') addTask(); }} placeholder="Descripción..." />
                   </div>
-                  <div className="col-span-2 space-y-1">
+                  <div className="w-full sm:w-[135px] space-y-1">
+                    <Label className="text-xs">Prioridad (0-3)</Label>
+                    <Select value={String(newTaskPriority)} onValueChange={v => setNewTaskPriority(Number(v) as TaskPriority)}>
+                      <SelectTrigger><SelectValue /></SelectTrigger>
+                      <SelectContent>
+                        {TASK_PRIORITY_OPTIONS.map(p => (
+                          <SelectItem key={p} value={String(p)}>{TASK_PRIORITY_META[p].label}</SelectItem>
+                        ))}
+                      </SelectContent>
+                    </Select>
+                  </div>
+                  <div className="w-[140px] space-y-1">
                     <Label className="text-xs">Inicio</Label>
                     <Input type="date" value={newTaskStart} onChange={e => setNewTaskStart(e.target.value)} />
                   </div>
-                  <div className="col-span-2 space-y-1">
+                  <div className="w-[140px] space-y-1">
                     <Label className="text-xs">Fin</Label>
                     <Input type="date" value={newTaskEnd} onChange={e => setNewTaskEnd(e.target.value)} />
                   </div>
-                  <div className="col-span-2">
+                  <div className="w-full sm:w-[120px]">
                     <Button onClick={addTask} disabled={!newTaskName.trim()} className="w-full">
                       <Plus className="h-4 w-4 mr-1" /> Agregar
                     </Button>
@@ -611,245 +784,460 @@ export function ProjectPhasesPanel({ open, onOpenChange, projectId, projectName,
                 <table className="w-full table-fixed caption-bottom text-sm">
                   <TableHeader className="sticky top-0 z-10 bg-muted shadow-[0_1px_0_hsl(var(--border))]">
                     <TableRow>
-                      <TableHead className="w-[40px]"></TableHead>
+                      <TableHead className="w-[38px]"></TableHead>
                       <TableHead>Tarea</TableHead>
-                      <TableHead className="w-[200px]">Responsable</TableHead>
-                      <TableHead className="w-[96px]">Inicio</TableHead>
-                      <TableHead className="w-[96px]">Fin</TableHead>
-                      <TableHead className="w-[110px]">Avance</TableHead>
-                      <TableHead className="w-[90px]"></TableHead>
+                      <TableHead className="w-[124px]">Prioridad</TableHead>
+                      <TableHead className="w-[170px]">Responsable</TableHead>
+                      <TableHead className="w-[94px]">Inicio</TableHead>
+                      <TableHead className="w-[94px]">Fin</TableHead>
+                      <TableHead className="w-[100px]">Avance</TableHead>
+                      <TableHead className="w-[152px]"></TableHead>
                     </TableRow>
                   </TableHeader>
                   <TableBody>
                     {loading ? (
                       <TableRow><TableCell colSpan={8} className="text-center py-4">Cargando...</TableCell></TableRow>
-                    ) : selectedPhaseTasks.length === 0 ? (
+                    ) : orderedMainTasks.length === 0 ? (
                       <TableRow><TableCell colSpan={8} className="text-center py-6 text-muted-foreground text-sm">Sin tareas en esta fase.</TableCell></TableRow>
-                    ) : selectedPhaseTasks.map(task => {
-                      const assigneeIds = assigneesByTask[task.id] || [];
-                      const assigneeNames = assigneeIds.map(id => profileLabel(id)).filter(Boolean) as string[];
-                      const triggerLabel =
-                        assigneeNames.length === 0 ? 'Asignar'
-                        : assigneeNames.length === 1 ? assigneeNames[0]
-                        : `${assigneeNames[0]} +${assigneeNames.length - 1}`;
+                    ) : orderedMainTasks.flatMap((mainTask, mainIdx) => {
+                      const subtasks = subtasksByParent[mainTask.id] || [];
+                      const isCollapsed = !!collapsedParents[mainTask.id];
+                      const mainPrio = normalizeTaskPriority(mainTask.priority);
+                      const canMainUp = mainIdx > 0 && normalizeTaskPriority(orderedMainTasks[mainIdx - 1].priority) === mainPrio;
+                      const canMainDown = mainIdx < orderedMainTasks.length - 1 && normalizeTaskPriority(orderedMainTasks[mainIdx + 1].priority) === mainPrio;
 
-                      // Task risks
-                      const taskRisks = riesgosList.filter(r => r.tarea_afectada === task.id);
+                      const renderTaskRow = (
+                        task: TaskWithAssignee,
+                        opts: {
+                          isSubtask: boolean;
+                          childTasks?: TaskWithAssignee[];
+                          canMoveUp: boolean;
+                          canMoveDown: boolean;
+                        }
+                      ) => {
+                        const childTasks = opts.childTasks || [];
+                        const hasSubtasks = !opts.isSubtask && childTasks.length > 0;
+                        const completedSubtasks = childTasks.filter(st => Number(st.progress_percent ?? 0) === 100).length;
+                        const effectiveProgress = hasSubtasks
+                          ? Math.round(childTasks.reduce((s, st) => s + Number(st.progress_percent ?? 0), 0) / childTasks.length)
+                          : Number(task.progress_percent ?? 0);
 
-                      // Task dependencies
-                      const dependsOn = dependencies.filter(d => d.activa && d.tarea_destino === task.id);
-                      const blocksOthers = dependencies.filter(d => d.activa && d.tarea_origen === task.id);
+                        const assigneeIds = assigneesByTask[task.id] || [];
+                        const assigneeNames = assigneeIds.map(id => profileLabel(id)).filter(Boolean) as string[];
+                        const triggerLabel =
+                          assigneeNames.length === 0 ? 'Asignar'
+                          : assigneeNames.length === 1 ? assigneeNames[0]
+                          : `${assigneeNames[0]} +${assigneeNames.length - 1}`;
 
-                      // Critical path
-                      const cpInfo = criticalPath.tasks[task.id];
+                        const prio = normalizeTaskPriority(task.priority);
+                        const prioMeta = TASK_PRIORITY_META[prio];
+                        const taskRisks = riesgosList.filter(r => r.tarea_afectada === task.id);
+                        const dependsOn = dependencies.filter(d => d.activa && d.tarea_destino === task.id);
+                        const blocksOthers = dependencies.filter(d => d.activa && d.tarea_origen === task.id);
+                        const cpInfo = criticalPath.tasks[task.id];
 
-                      return (
-                      <TableRow key={task.id}>
-                        <TableCell>
-                          {task.progress_percent === 100
-                            ? <CheckCircle2 className="h-5 w-5 text-emerald-500" />
-                            : <Circle className="h-5 w-5 text-muted-foreground" />}
-                        </TableCell>
-                        <TableCell className={task.progress_percent === 100 ? 'line-through text-muted-foreground' : ''}>
-                          <div className="flex flex-wrap items-center gap-2">
-                            <span className="min-w-0 break-words">{task.name}</span>
-
-                            {/* Critical Path Indicator */}
-                            {cpInfo?.isCritical && (
-                              <Badge
-                                variant="outline"
-                                className="border-red-400 bg-red-500/20 text-red-800 dark:text-red-300 text-[10px] px-1.5 py-0 flex items-center gap-1"
-                                title="Esta tarea es parte de la ruta crítica: cualquier atraso aquí atrasa la fecha fin del proyecto."
-                              >
-                                <Zap className="h-3 w-3" /> Crítica
-                              </Badge>
-                            )}
-                            {cpInfo?.hasConflict && (
-                              <Badge
-                                variant="outline"
-                                className="border-orange-400 bg-orange-500/20 text-orange-800 dark:text-orange-300 text-[10px] px-1.5 py-0"
-                                title={`Las fechas asignadas no respetan sus dependencias: debería iniciar ${cpInfo.conflictDays} día(s) más tarde.`}
-                              >
-                                ⚠️ Conflicto de fechas
-                              </Badge>
-                            )}
-
-                            {/* Task Risk Indicator */}
-                            {taskRisks.length > 0 && (
-                              <Popover>
-                                <PopoverTrigger asChild>
-                                  <Badge
-                                    variant="outline"
-                                    className="cursor-pointer border-amber-300 bg-amber-500/20 text-amber-900 dark:text-amber-300 text-[10px] px-1.5 py-0 flex items-center gap-1 hover:bg-amber-500/30"
-                                  >
-                                    <AlertTriangle className="h-3 w-3 text-amber-600" />
-                                    <span>⚠️ {taskRisks.map((_, i) => `R${i + 1}`).join(', ')}</span>
-                                  </Badge>
-                                </PopoverTrigger>
-                                <PopoverContent className="w-80 p-3" align="start">
-                                  <div className="space-y-2">
-                                    <div className="font-bold text-xs flex items-center justify-between border-b pb-1">
-                                      <span>⚠️ Riesgo(s) Asociado(s)</span>
-                                      <Badge variant="outline" className="text-[10px]">
-                                        {taskRisks.length} riesgo(s)
-                                      </Badge>
-                                    </div>
-                                    <div className="space-y-2 max-h-48 overflow-y-auto">
-                                      {taskRisks.map((r, i) => {
-                                        const lvl = calcularNivelRiesgo(r.probabilidad, r.impacto);
-                                        const nMeta = NIVEL_META[lvl];
-                                        return (
-                                          <div key={r.id} className="p-2 rounded border bg-muted/30 text-xs space-y-1">
-                                            <div className="flex items-center justify-between">
-                                              <span className="font-bold text-primary">R{i + 1}: {r.descripcion}</span>
-                                              <Badge className={`text-[9px] px-1 py-0 ${nMeta.badgeCls}`}>
-                                                {nMeta.label}
-                                              </Badge>
-                                            </div>
-                                            {r.plan_mitigacion && (
-                                              <div className="text-[11px] text-muted-foreground italic">
-                                                Mitigación: {r.plan_mitigacion}
-                                              </div>
-                                            )}
-                                          </div>
-                                        );
-                                      })}
-                                    </div>
-                                    <Button
-                                      size="sm"
-                                      variant="outline"
-                                      onClick={() => setRisksDialogOpen(true)}
-                                      className="w-full text-xs h-7"
-                                    >
-                                      Ver Matriz de Riesgos
-                                    </Button>
-                                  </div>
-                                </PopoverContent>
-                              </Popover>
-                            )}
-
-                            {/* Task Dependency Indicator */}
-                            {(dependsOn.length > 0 || blocksOthers.length > 0) && (
-                              <Popover>
-                                <PopoverTrigger asChild>
-                                  <Badge
-                                    variant="outline"
-                                    className="cursor-pointer border-purple-300 bg-purple-500/20 text-purple-900 dark:text-purple-300 text-[10px] px-1.5 py-0 flex items-center gap-1 hover:bg-purple-500/30"
-                                  >
-                                    <GitBranch className="h-3 w-3 text-purple-600" />
-                                    <span>{dependsOn.length + blocksOthers.length}</span>
-                                  </Badge>
-                                </PopoverTrigger>
-                                <PopoverContent className="w-72 p-3" align="start">
-                                  <div className="space-y-2 text-xs">
-                                    <div className="font-bold flex items-center justify-between border-b pb-1">
-                                      <span>🔗 Dependencias</span>
-                                    </div>
-                                    {dependsOn.length > 0 && (
-                                      <div>
-                                        <div className="text-muted-foreground font-medium">Depende de:</div>
-                                        {dependsOn.map(d => (
-                                          <div key={d.id} className={tasksById[d.tarea_origen]?.progress_percent === 100 ? 'text-emerald-600' : 'text-red-600 font-medium'}>
-                                            • {tasksById[d.tarea_origen]?.name || 'Tarea eliminada'}
-                                          </div>
-                                        ))}
-                                      </div>
-                                    )}
-                                    {blocksOthers.length > 0 && (
-                                      <div>
-                                        <div className="text-muted-foreground font-medium">Bloquea a:</div>
-                                        {blocksOthers.map(d => (
-                                          <div key={d.id}>• {tasksById[d.tarea_destino]?.name || 'Tarea eliminada'}</div>
-                                        ))}
-                                      </div>
-                                    )}
-                                    <Button
-                                      size="sm"
-                                      variant="outline"
-                                      onClick={() => setDependenciesDialogOpen(true)}
-                                      className="w-full text-xs h-7"
-                                    >
-                                      Ver Dependencias
-                                    </Button>
-                                  </div>
-                                </PopoverContent>
-                              </Popover>
-                            )}
-                          </div>
-                        </TableCell>
-                        <TableCell>
-                          <Popover>
-                            <PopoverTrigger asChild>
-                              <Button
-                                size="sm"
-                                variant={assigneeIds.length > 0 ? 'secondary' : 'outline'}
-                                disabled={!canEditPhase(selectedPhase)}
-                                className="h-7 px-2 text-xs gap-1.5 max-w-full"
-                                title={assigneeNames.join(', ')}
-                              >
-                                {assigneeIds.length > 0 ? <UserIcon className="h-3 w-3" /> : <UserPlus className="h-3 w-3" />}
-                                <span className="truncate">{triggerLabel}</span>
-                              </Button>
-                            </PopoverTrigger>
-                            <PopoverContent className="p-0 w-64" align="start">
-                              <Command>
-                                <CommandInput placeholder="Buscar usuario..." />
-                                <CommandList>
-                                  <CommandEmpty>Sin resultados.</CommandEmpty>
-                                  <CommandGroup>
-                                    {assigneeIds.length > 0 && (
-                                      <CommandItem onSelect={() => clearAssignees(task)} className="text-muted-foreground">
-                                        <Trash2 className="h-3.5 w-3.5 mr-2" /> Quitar todos
-                                      </CommandItem>
-                                    )}
-                                    {profiles.map(p => {
-                                      const checked = assigneeIds.includes(p.user_id);
-                                      return (
-                                        <CommandItem
-                                          key={p.user_id}
-                                          value={`${p.full_name || ''} ${p.email || ''}`}
-                                          onSelect={() => toggleAssignee(task, p.user_id)}
-                                        >
-                                          <UserIcon className="h-3.5 w-3.5 mr-2" />
-                                          <span className="truncate">{p.full_name || p.email}</span>
-                                          {checked && <Check className="h-3.5 w-3.5 ml-auto" />}
-                                        </CommandItem>
-                                      );
-                                    })}
-                                  </CommandGroup>
-                                </CommandList>
-                              </Command>
-                            </PopoverContent>
-                          </Popover>
-                        </TableCell>
-                        <TableCell className="text-[11px] whitespace-nowrap">{task.start_date || '-'}</TableCell>
-                        <TableCell className="text-[11px] whitespace-nowrap">{task.end_date || '-'}</TableCell>
-                        <TableCell>
-                          <Select
-                            value={String(task.progress_percent ?? 0)}
-                            onValueChange={v => updateTaskProgress(task, Number(v))}
-                            disabled={!canEditPhase(selectedPhase)}
+                        return (
+                          <TableRow
+                            key={task.id}
+                            className={opts.isSubtask ? 'bg-muted/20 hover:bg-muted/40' : undefined}
                           >
-                            <SelectTrigger className="h-8"><SelectValue /></SelectTrigger>
-                            <SelectContent>
-                              {PROGRESS_OPTIONS.map(p => <SelectItem key={p} value={String(p)}>{p}%</SelectItem>)}
-                            </SelectContent>
-                          </Select>
-                        </TableCell>
-                        <TableCell>
-                          {canEditPhase(selectedPhase) && (
-                            <div className="flex items-center gap-1">
-                              <Button size="icon" variant="ghost" onClick={() => openEdit(task)} title="Editar tarea">
-                                <Pencil className="h-4 w-4 text-muted-foreground" />
-                              </Button>
-                              <Button size="icon" variant="ghost" onClick={() => deleteTask(task.id)} title="Eliminar tarea">
-                                <Trash2 className="h-4 w-4 text-red-500" />
-                              </Button>
-                            </div>
-                          )}
-                        </TableCell>
-                      </TableRow>
-                      );
+                            <TableCell>
+                              {effectiveProgress === 100
+                                ? <CheckCircle2 className={opts.isSubtask ? 'h-4 w-4 text-emerald-500 ml-1' : 'h-5 w-5 text-emerald-500'} />
+                                : <Circle className={opts.isSubtask ? 'h-4 w-4 text-muted-foreground ml-1' : 'h-5 w-5 text-muted-foreground'} />}
+                            </TableCell>
+                            <TableCell className={effectiveProgress === 100 ? 'line-through text-muted-foreground' : ''}>
+                              <div className={`flex flex-wrap items-center gap-1.5 ${opts.isSubtask ? 'pl-5' : ''}`}>
+                                {opts.isSubtask ? (
+                                  <CornerDownRight className="h-3.5 w-3.5 text-muted-foreground shrink-0" />
+                                ) : hasSubtasks ? (
+                                  <button
+                                    type="button"
+                                    onClick={() => setCollapsedParents(prev => ({ ...prev, [task.id]: !prev[task.id] }))}
+                                    className="inline-flex h-5 w-5 items-center justify-center rounded hover:bg-muted text-muted-foreground shrink-0"
+                                    title={isCollapsed ? 'Mostrar subtareas' : 'Ocultar subtareas'}
+                                  >
+                                    {isCollapsed ? <ChevronRight className="h-3.5 w-3.5" /> : <ChevronDown className="h-3.5 w-3.5" />}
+                                  </button>
+                                ) : null}
+                                <span className={`min-w-0 break-words ${opts.isSubtask ? 'text-[13px]' : 'font-medium'}`}>
+                                  {task.name}
+                                </span>
+                                {hasSubtasks && (
+                                  <Badge
+                                    variant="secondary"
+                                    className="text-[10px] px-1.5 py-0 h-4 font-normal no-underline"
+                                    title={`${completedSubtasks} de ${childTasks.length} subtarea(s) completadas`}
+                                  >
+                                    {completedSubtasks}/{childTasks.length} subtareas
+                                  </Badge>
+                                )}
+
+                                {/* Critical Path Indicator */}
+                                {cpInfo?.isCritical && (
+                                  <Badge
+                                    variant="outline"
+                                    className="border-red-400 bg-red-500/20 text-red-800 dark:text-red-300 text-[10px] px-1.5 py-0 flex items-center gap-1"
+                                    title="Esta tarea es parte de la ruta crítica: cualquier atraso aquí atrasa la fecha fin del proyecto."
+                                  >
+                                    <Zap className="h-3 w-3" /> Crítica
+                                  </Badge>
+                                )}
+                                {cpInfo?.hasConflict && (
+                                  <Badge
+                                    variant="outline"
+                                    className="border-orange-400 bg-orange-500/20 text-orange-800 dark:text-orange-300 text-[10px] px-1.5 py-0"
+                                    title={`Las fechas asignadas no respetan sus dependencias: debería iniciar ${cpInfo.conflictDays} día(s) más tarde.`}
+                                  >
+                                    ⚠️ Conflicto de fechas
+                                  </Badge>
+                                )}
+
+                                {/* Task Risk Indicator */}
+                                {taskRisks.length > 0 && (
+                                  <Popover>
+                                    <PopoverTrigger asChild>
+                                      <Badge
+                                        variant="outline"
+                                        className="cursor-pointer border-amber-300 bg-amber-500/20 text-amber-900 dark:text-amber-300 text-[10px] px-1.5 py-0 flex items-center gap-1 hover:bg-amber-500/30"
+                                      >
+                                        <AlertTriangle className="h-3 w-3 text-amber-600" />
+                                        <span>⚠️ {taskRisks.map((_, i) => `R${i + 1}`).join(', ')}</span>
+                                      </Badge>
+                                    </PopoverTrigger>
+                                    <PopoverContent className="w-80 p-3" align="start">
+                                      <div className="space-y-2">
+                                        <div className="font-bold text-xs flex items-center justify-between border-b pb-1">
+                                          <span>⚠️ Riesgo(s) Asociado(s)</span>
+                                          <Badge variant="outline" className="text-[10px]">
+                                            {taskRisks.length} riesgo(s)
+                                          </Badge>
+                                        </div>
+                                        <div className="space-y-2 max-h-48 overflow-y-auto">
+                                          {taskRisks.map((r, i) => {
+                                            const lvl = calcularNivelRiesgo(r.probabilidad, r.impacto);
+                                            const nMeta = NIVEL_META[lvl];
+                                            return (
+                                              <div key={r.id} className="p-2 rounded border bg-muted/30 text-xs space-y-1">
+                                                <div className="flex items-center justify-between">
+                                                  <span className="font-bold text-primary">R{i + 1}: {r.descripcion}</span>
+                                                  <Badge className={`text-[9px] px-1 py-0 ${nMeta.badgeCls}`}>
+                                                    {nMeta.label}
+                                                  </Badge>
+                                                </div>
+                                                {r.plan_mitigacion && (
+                                                  <div className="text-[11px] text-muted-foreground italic">
+                                                    Mitigación: {r.plan_mitigacion}
+                                                  </div>
+                                                )}
+                                              </div>
+                                            );
+                                          })}
+                                        </div>
+                                        <Button
+                                          size="sm"
+                                          variant="outline"
+                                          onClick={() => setRisksDialogOpen(true)}
+                                          className="w-full text-xs h-7"
+                                        >
+                                          Ver Matriz de Riesgos
+                                        </Button>
+                                      </div>
+                                    </PopoverContent>
+                                  </Popover>
+                                )}
+
+                                {/* Task Dependency Indicator */}
+                                {(dependsOn.length > 0 || blocksOthers.length > 0) && (
+                                  <Popover>
+                                    <PopoverTrigger asChild>
+                                      <Badge
+                                        variant="outline"
+                                        className="cursor-pointer border-purple-300 bg-purple-500/20 text-purple-900 dark:text-purple-300 text-[10px] px-1.5 py-0 flex items-center gap-1 hover:bg-purple-500/30"
+                                      >
+                                        <GitBranch className="h-3 w-3 text-purple-600" />
+                                        <span>{dependsOn.length + blocksOthers.length}</span>
+                                      </Badge>
+                                    </PopoverTrigger>
+                                    <PopoverContent className="w-72 p-3" align="start">
+                                      <div className="space-y-2 text-xs">
+                                        <div className="font-bold flex items-center justify-between border-b pb-1">
+                                          <span>🔗 Dependencias</span>
+                                        </div>
+                                        {dependsOn.length > 0 && (
+                                          <div>
+                                            <div className="text-muted-foreground font-medium">Depende de:</div>
+                                            {dependsOn.map(d => (
+                                              <div key={d.id} className={tasksById[d.tarea_origen]?.progress_percent === 100 ? 'text-emerald-600' : 'text-red-600 font-medium'}>
+                                                • {tasksById[d.tarea_origen]?.name || 'Tarea eliminada'}
+                                              </div>
+                                            ))}
+                                          </div>
+                                        )}
+                                        {blocksOthers.length > 0 && (
+                                          <div>
+                                            <div className="text-muted-foreground font-medium">Bloquea a:</div>
+                                            {blocksOthers.map(d => (
+                                              <div key={d.id}>• {tasksById[d.tarea_destino]?.name || 'Tarea eliminada'}</div>
+                                            ))}
+                                          </div>
+                                        )}
+                                        <Button
+                                          size="sm"
+                                          variant="outline"
+                                          onClick={() => setDependenciesDialogOpen(true)}
+                                          className="w-full text-xs h-7"
+                                        >
+                                          Ver Dependencias
+                                        </Button>
+                                      </div>
+                                    </PopoverContent>
+                                  </Popover>
+                                )}
+                              </div>
+                            </TableCell>
+                            <TableCell>
+                              {canEditPhase(selectedPhase) ? (
+                                <Select
+                                  value={String(prio)}
+                                  onValueChange={v => updateTaskPriority(task, Number(v) as TaskPriority)}
+                                >
+                                  <SelectTrigger className={`h-7 px-2 text-[11px] font-medium border ${prioMeta.badgeCls}`}>
+                                    <SelectValue />
+                                  </SelectTrigger>
+                                  <SelectContent>
+                                    {TASK_PRIORITY_OPTIONS.map(p => (
+                                      <SelectItem key={p} value={String(p)}>{TASK_PRIORITY_META[p].label}</SelectItem>
+                                    ))}
+                                  </SelectContent>
+                                </Select>
+                              ) : (
+                                <Badge variant="outline" className={`text-[11px] font-medium ${prioMeta.badgeCls}`}>
+                                  {prioMeta.label}
+                                </Badge>
+                              )}
+                            </TableCell>
+                            <TableCell>
+                              <Popover>
+                                <PopoverTrigger asChild>
+                                  <Button
+                                    size="sm"
+                                    variant={assigneeIds.length > 0 ? 'secondary' : 'outline'}
+                                    disabled={!canEditPhase(selectedPhase)}
+                                    className="h-7 px-2 text-xs gap-1.5 max-w-full"
+                                    title={assigneeNames.join(', ')}
+                                  >
+                                    {assigneeIds.length > 0 ? <UserIcon className="h-3 w-3" /> : <UserPlus className="h-3 w-3" />}
+                                    <span className="truncate">{triggerLabel}</span>
+                                  </Button>
+                                </PopoverTrigger>
+                                <PopoverContent className="p-0 w-64" align="start">
+                                  <Command>
+                                    <CommandInput placeholder="Buscar usuario..." />
+                                    <CommandList>
+                                      <CommandEmpty>Sin resultados.</CommandEmpty>
+                                      <CommandGroup>
+                                        {assigneeIds.length > 0 && (
+                                          <CommandItem onSelect={() => clearAssignees(task)} className="text-muted-foreground">
+                                            <Trash2 className="h-3.5 w-3.5 mr-2" /> Quitar todos
+                                          </CommandItem>
+                                        )}
+                                        {profiles.map(p => {
+                                          const checked = assigneeIds.includes(p.user_id);
+                                          return (
+                                            <CommandItem
+                                              key={p.user_id}
+                                              value={`${p.full_name || ''} ${p.email || ''}`}
+                                              onSelect={() => toggleAssignee(task, p.user_id)}
+                                            >
+                                              <UserIcon className="h-3.5 w-3.5 mr-2" />
+                                              <span className="truncate">{p.full_name || p.email}</span>
+                                              {checked && <Check className="h-3.5 w-3.5 ml-auto" />}
+                                            </CommandItem>
+                                          );
+                                        })}
+                                      </CommandGroup>
+                                    </CommandList>
+                                  </Command>
+                                </PopoverContent>
+                              </Popover>
+                            </TableCell>
+                            <TableCell className="text-[11px] whitespace-nowrap">{task.start_date || '-'}</TableCell>
+                            <TableCell className="text-[11px] whitespace-nowrap">{task.end_date || '-'}</TableCell>
+                            <TableCell>
+                              {hasSubtasks ? (
+                                <div
+                                  className="h-8 px-2.5 flex items-center justify-between rounded-md border bg-muted/50 text-xs font-medium text-muted-foreground"
+                                  title="Avance calculado automáticamente como promedio de sus subtareas"
+                                >
+                                  <span>{effectiveProgress}%</span>
+                                  <span className="text-[10px] opacity-75">auto</span>
+                                </div>
+                              ) : (
+                                <Select
+                                  value={String(task.progress_percent ?? 0)}
+                                  onValueChange={v => updateTaskProgress(task, Number(v))}
+                                  disabled={!canEditPhase(selectedPhase)}
+                                >
+                                  <SelectTrigger className="h-8"><SelectValue /></SelectTrigger>
+                                  <SelectContent>
+                                    {PROGRESS_OPTIONS.map(p => <SelectItem key={p} value={String(p)}>{p}%</SelectItem>)}
+                                  </SelectContent>
+                                </Select>
+                              )}
+                            </TableCell>
+                            <TableCell>
+                              {canEditPhase(selectedPhase) && (
+                                <div className="flex items-center justify-end gap-0.5">
+                                  <Button
+                                    size="icon"
+                                    variant="ghost"
+                                    className="h-7 w-7"
+                                    disabled={!opts.canMoveUp}
+                                    onClick={() => moveTask(task, 'up')}
+                                    title={opts.canMoveUp ? 'Subir dentro de su prioridad' : 'Ya está al inicio de su prioridad'}
+                                  >
+                                    <ArrowUp className="h-3.5 w-3.5 text-muted-foreground" />
+                                  </Button>
+                                  <Button
+                                    size="icon"
+                                    variant="ghost"
+                                    className="h-7 w-7"
+                                    disabled={!opts.canMoveDown}
+                                    onClick={() => moveTask(task, 'down')}
+                                    title={opts.canMoveDown ? 'Bajar dentro de su prioridad' : 'Ya está al final de su prioridad'}
+                                  >
+                                    <ArrowDown className="h-3.5 w-3.5 text-muted-foreground" />
+                                  </Button>
+                                  {!opts.isSubtask && (
+                                    <Button
+                                      size="icon"
+                                      variant="ghost"
+                                      className="h-7 w-7"
+                                      onClick={() => openSubtaskForm(task)}
+                                      title="Agregar subtarea"
+                                    >
+                                      <ListPlus className="h-3.5 w-3.5 text-primary" />
+                                    </Button>
+                                  )}
+                                  <Button
+                                    size="icon"
+                                    variant="ghost"
+                                    className="h-7 w-7"
+                                    onClick={() => openEdit(task)}
+                                    title={opts.isSubtask ? 'Editar subtarea' : 'Editar tarea'}
+                                  >
+                                    <Pencil className="h-3.5 w-3.5 text-muted-foreground" />
+                                  </Button>
+                                  <Button
+                                    size="icon"
+                                    variant="ghost"
+                                    className="h-7 w-7"
+                                    onClick={() => requestDeleteTask(task)}
+                                    title={opts.isSubtask ? 'Eliminar subtarea' : 'Eliminar tarea'}
+                                  >
+                                    <Trash2 className="h-3.5 w-3.5 text-red-500" />
+                                  </Button>
+                                </div>
+                              )}
+                            </TableCell>
+                          </TableRow>
+                        );
+                      };
+
+                      const rows = [
+                        renderTaskRow(mainTask, {
+                          isSubtask: false,
+                          childTasks: subtasks,
+                          canMoveUp: canMainUp,
+                          canMoveDown: canMainDown,
+                        }),
+                      ];
+
+                      if (!isCollapsed) {
+                        subtasks.forEach((sub, subIdx) => {
+                          const subPrio = normalizeTaskPriority(sub.priority);
+                          const canSubUp = subIdx > 0 && normalizeTaskPriority(subtasks[subIdx - 1].priority) === subPrio;
+                          const canSubDown = subIdx < subtasks.length - 1 && normalizeTaskPriority(subtasks[subIdx + 1].priority) === subPrio;
+                          rows.push(
+                            renderTaskRow(sub, {
+                              isSubtask: true,
+                              canMoveUp: canSubUp,
+                              canMoveDown: canSubDown,
+                            })
+                          );
+                        });
+                      }
+
+                      if (addingSubtaskFor === mainTask.id && canEditPhase(selectedPhase)) {
+                        rows.push(
+                          <TableRow key={`subform-${mainTask.id}`} className="bg-primary/5">
+                            <TableCell></TableCell>
+                            <TableCell colSpan={7}>
+                              <div className="flex flex-wrap lg:flex-nowrap items-center gap-2 pl-5 py-1">
+                                <CornerDownRight className="h-3.5 w-3.5 text-primary shrink-0" />
+                                <Input
+                                  autoFocus
+                                  className="h-8 text-xs flex-1 min-w-[180px] bg-background"
+                                  value={newSubtaskName}
+                                  onChange={e => setNewSubtaskName(e.target.value)}
+                                  onKeyDown={e => {
+                                    if (e.key === 'Enter') addSubtask(mainTask);
+                                    if (e.key === 'Escape') cancelSubtaskForm();
+                                  }}
+                                  placeholder="Descripción de la subtarea..."
+                                />
+                                <Select
+                                  value={String(newSubtaskPriority)}
+                                  onValueChange={v => setNewSubtaskPriority(Number(v) as TaskPriority)}
+                                >
+                                  <SelectTrigger className="h-8 w-[125px] text-xs bg-background">
+                                    <SelectValue />
+                                  </SelectTrigger>
+                                  <SelectContent>
+                                    {TASK_PRIORITY_OPTIONS.map(p => (
+                                      <SelectItem key={p} value={String(p)}>{TASK_PRIORITY_META[p].label}</SelectItem>
+                                    ))}
+                                  </SelectContent>
+                                </Select>
+                                <Input
+                                  type="date"
+                                  className="h-8 w-[135px] text-xs bg-background"
+                                  value={newSubtaskStart}
+                                  onChange={e => setNewSubtaskStart(e.target.value)}
+                                  title="Fecha de inicio"
+                                />
+                                <Input
+                                  type="date"
+                                  className="h-8 w-[135px] text-xs bg-background"
+                                  value={newSubtaskEnd}
+                                  onChange={e => setNewSubtaskEnd(e.target.value)}
+                                  title="Fecha de fin"
+                                />
+                                <Button
+                                  size="sm"
+                                  className="h-8 text-xs"
+                                  onClick={() => addSubtask(mainTask)}
+                                  disabled={!newSubtaskName.trim()}
+                                >
+                                  <Plus className="h-3.5 w-3.5 mr-1" /> Agregar
+                                </Button>
+                                <Button
+                                  size="icon"
+                                  variant="ghost"
+                                  className="h-8 w-8"
+                                  onClick={cancelSubtaskForm}
+                                  title="Cancelar"
+                                >
+                                  <X className="h-4 w-4" />
+                                </Button>
+                              </div>
+                            </TableCell>
+                          </TableRow>
+                        );
+                      }
+
+                      return rows;
                     })}
                   </TableBody>
                 </table>
@@ -867,12 +1255,26 @@ export function ProjectPhasesPanel({ open, onOpenChange, projectId, projectName,
       <Dialog open={!!editTask} onOpenChange={(o) => !o && setEditTask(null)}>
         <DialogContent className="max-w-md">
           <DialogHeader>
-            <DialogTitle>Editar tarea</DialogTitle>
+            <DialogTitle>{editTask?.parent_task_id ? 'Editar subtarea' : 'Editar tarea'}</DialogTitle>
           </DialogHeader>
           <div className="space-y-3 py-2">
             <div className="space-y-1">
               <Label className="text-xs">Nombre</Label>
               <Input value={editForm.name} onChange={e => setEditForm(f => ({ ...f, name: e.target.value }))} />
+            </div>
+            <div className="space-y-1">
+              <Label className="text-xs">Prioridad (0 a 3)</Label>
+              <Select
+                value={String(editForm.priority)}
+                onValueChange={v => setEditForm(f => ({ ...f, priority: Number(v) as TaskPriority }))}
+              >
+                <SelectTrigger><SelectValue /></SelectTrigger>
+                <SelectContent>
+                  {TASK_PRIORITY_OPTIONS.map(p => (
+                    <SelectItem key={p} value={String(p)}>{TASK_PRIORITY_META[p].label}</SelectItem>
+                  ))}
+                </SelectContent>
+              </Select>
             </div>
             <div className="grid grid-cols-2 gap-2">
               <div className="space-y-1">
@@ -888,6 +1290,29 @@ export function ProjectPhasesPanel({ open, onOpenChange, projectId, projectName,
           <div className="flex justify-end gap-2 pt-2 border-t">
             <Button variant="outline" onClick={() => setEditTask(null)}>Cancelar</Button>
             <Button onClick={saveEdit} disabled={!editForm.name.trim()}>Guardar</Button>
+          </div>
+        </DialogContent>
+      </Dialog>
+
+      {/* Confirm Delete Task with Subtasks Dialog */}
+      <Dialog open={!!taskPendingDelete} onOpenChange={(o) => !o && setTaskPendingDelete(null)}>
+        <DialogContent className="max-w-md">
+          <DialogHeader>
+            <DialogTitle>Eliminar tarea principal</DialogTitle>
+          </DialogHeader>
+          <p className="text-sm text-muted-foreground">
+            La tarea <strong className="text-foreground">"{taskPendingDelete?.name}"</strong> tiene{' '}
+            {taskPendingDelete ? (subtasksByParent[taskPendingDelete.id]?.length ?? 0) : 0} subtarea(s) asociadas.
+            Al eliminarla también se eliminarán sus subtareas. ¿Deseas continuar?
+          </p>
+          <div className="flex justify-end gap-2 pt-2 border-t">
+            <Button variant="outline" onClick={() => setTaskPendingDelete(null)}>Cancelar</Button>
+            <Button
+              variant="destructive"
+              onClick={() => taskPendingDelete && void deleteTask(taskPendingDelete.id)}
+            >
+              Eliminar todo
+            </Button>
           </div>
         </DialogContent>
       </Dialog>

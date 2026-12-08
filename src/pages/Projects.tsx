@@ -21,6 +21,7 @@ import { Plus, Edit2, Trash2, ListChecks, ArrowUpDown, CalendarRange, Rocket, Fi
 import { CertificaERPDialog } from '@/components/certifica-erp/CertificaERPDialog';
 import type { Project, ProjectEstado, ProjectTask, ProjectPhase, SiloType, TaskDependency, ProyectoRiesgo, ProjectMilestone, ObjetivoEstrategico } from '@/types/database';
 import { calculateProjectScheduleVariance, VARIANCE_STATUS_META } from '@/lib/baselineUtils';
+import { calculateMainTasksAverageProgress } from '@/lib/taskUtils';
 import { ensureProjectMilestones } from '@/lib/milestoneDefaults';
 import { SILO_LABELS, OBJETIVO_COLOR_CLASSES } from '@/types/database';
 import { ProjectFormDialog } from '@/components/projects/ProjectFormDialog';
@@ -144,7 +145,7 @@ export default function Projects() {
 
       const { data: tasksData, error: tasksError } = await supabase
         .from('project_tasks')
-        .select('id, project_id, weight, status, progress_percent, start_date, end_date, baseline_start_date, baseline_end_date');
+        .select('id, project_id, parent_task_id, weight, status, progress_percent, start_date, end_date, baseline_start_date, baseline_end_date');
 
       if (tasksError) throw tasksError;
 
@@ -157,14 +158,9 @@ export default function Projects() {
 
       const projectsWithProgress = (projectsData || []).map(project => {
         const projectTasks = (tasksData || []).filter(t => t.project_id === project.id);
-        // Avance real = promedio simple de las tareas (todas valen igual; el
-        // "peso" de las tareas se retiró para simplificar el módulo).
-        const sumaAvance = projectTasks.reduce((sum, t) => {
-          const pct = t.status === 'Completada' ? 100 : Number((t as any).progress_percent ?? 0);
-          return sum + pct;
-        }, 0);
-
-        const actual_progress: number | null = projectTasks.length > 0 ? sumaAvance / projectTasks.length : null;
+        // Avance real = promedio simple de las tareas principales (si tienen
+        // subtareas, cada tarea principal promedia sus subtareas).
+        const actual_progress = calculateMainTasksAverageProgress(projectTasks as unknown as ProjectTask[]);
 
         let planned_progress: number | null = null;
         if (project.start_date && project.end_date) {
@@ -208,7 +204,13 @@ export default function Projects() {
   };
 
   const fetchProjectTasks = async (id: string, projectDates?: { start_date?: string | null; end_date?: string | null }) => {
-    const { data } = await supabase.from('project_tasks').select('*').eq('project_id', id).order('created_at');
+    const { data } = await supabase
+      .from('project_tasks')
+      .select('*')
+      .eq('project_id', id)
+      .order('priority', { ascending: true })
+      .order('order_index', { ascending: true })
+      .order('created_at', { ascending: true });
     setProjectTasks((data || []) as ProjectTask[]);
 
     const { data: depsData } = await supabase.from('dependencias').select('*').eq('proyecto_id', id);

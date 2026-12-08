@@ -2,6 +2,7 @@ import { useMemo } from 'react';
 import { format, startOfYear, addMonths, eachMonthOfInterval, endOfYear, isWithinInterval, differenceInDays, startOfMonth, endOfMonth, addDays } from 'date-fns';
 import { es } from 'date-fns/locale';
 import type { ProjectTask, ProyectoRiesgo, ProjectMilestone } from '@/types/database';
+import { organizeTasksHierarchy } from '@/lib/taskUtils';
 
 interface ModernGanttProps {
   tasks: ProjectTask[];
@@ -19,10 +20,25 @@ export function ModernGantt({ tasks, risks = [], criticalTaskIds, milestones = [
   const yearStart = startOfYear(today);
   const yearEnd = endOfYear(today);
 
-  // Group tasks by phase
+  // Group tasks by phase, sorted by priority & order_index with subtasks nested below their parent
   const groupedTasks = useMemo(() => {
-    const groups: Record<string, ProjectTask[]> = {};
-    PHASES.forEach(p => groups[p] = tasks.filter(t => t.phase === p && t.start_date && t.end_date));
+    const groups: Record<string, { task: ProjectTask; isSubtask: boolean }[]> = {};
+    PHASES.forEach(p => {
+      const phaseAll = tasks.filter(t => t.phase === p);
+      const { mainTasks, subtasksByParent } = organizeTasksHierarchy(phaseAll);
+      const flattened: { task: ProjectTask; isSubtask: boolean }[] = [];
+      for (const main of mainTasks) {
+        if (main.start_date && main.end_date) {
+          flattened.push({ task: main, isSubtask: false });
+        }
+        for (const sub of subtasksByParent[main.id] || []) {
+          if (sub.start_date && sub.end_date) {
+            flattened.push({ task: sub, isSubtask: true });
+          }
+        }
+      }
+      groups[p] = flattened;
+    });
     return groups;
   }, [tasks]);
 
@@ -103,8 +119,8 @@ export function ModernGantt({ tasks, risks = [], criticalTaskIds, milestones = [
             if (phaseTasks.length === 0) return null;
 
             // Calculate overall phase dates for the parent bar
-            const phaseStart = new Date(Math.min(...phaseTasks.map(t => new Date(t.start_date!).getTime())));
-            const phaseEnd = new Date(Math.max(...phaseTasks.map(t => new Date(t.end_date!).getTime())));
+            const phaseStart = new Date(Math.min(...phaseTasks.map(item => new Date(item.task.start_date!).getTime())));
+            const phaseEnd = new Date(Math.max(...phaseTasks.map(item => new Date(item.task.end_date!).getTime())));
             const phaseDuration = differenceInDays(phaseEnd, phaseStart) + 1;
 
             return (
@@ -135,7 +151,7 @@ export function ModernGantt({ tasks, risks = [], criticalTaskIds, milestones = [
                 </div>
 
                 {/* Task Rows */}
-                {phaseTasks.map(task => {
+                {phaseTasks.map(({ task, isSubtask }) => {
                   const tStart = new Date(task.start_date!);
                   const tEnd = new Date(task.end_date!);
                   const tDuration = getTaskDuration(task.start_date!, task.end_date!);
@@ -144,9 +160,9 @@ export function ModernGantt({ tasks, risks = [], criticalTaskIds, milestones = [
 
                   return (
                     <div key={task.id} className={`flex items-center min-h-[40px] hover:bg-slate-100/30 transition-colors ${isCritical ? 'bg-red-50/60' : ''}`}>
-                      <div className="w-[200px] flex-shrink-0 pr-4 pl-4">
-                        <div className={`text-white text-[10px] font-medium py-1.5 px-3 rounded-md truncate flex items-center justify-between ${isCritical ? 'bg-red-600 ring-2 ring-red-300' : 'bg-[#5c85ff]'}`}>
-                          <span className="truncate">{isCritical ? '🔺 ' : ''}{task.name}</span>
+                      <div className={`w-[200px] flex-shrink-0 pr-4 ${isSubtask ? 'pl-8' : 'pl-4'}`}>
+                        <div className={`text-white text-[10px] font-medium py-1.5 px-3 rounded-md truncate flex items-center justify-between ${isCritical ? 'bg-red-600 ring-2 ring-red-300' : isSubtask ? 'bg-[#7c9eff]' : 'bg-[#5c85ff]'}`}>
+                          <span className="truncate">{isSubtask ? '↳ ' : ''}{isCritical ? '🔺 ' : ''}{task.name}</span>
                           {hasRisk && <span className="text-amber-300 ml-1 font-bold shrink-0" title="Riesgo asociado">⚠️</span>}
                         </div>
                       </div>

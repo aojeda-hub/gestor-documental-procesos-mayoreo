@@ -76,7 +76,11 @@ export function ProjectDependenciesDialog({
 
   const taskLabel = (id: string) => {
     const t = taskMap[id];
-    return t ? `${t.phase}: ${t.name}` : 'Tarea eliminada';
+    if (!t) return 'Tarea eliminada';
+    if (t.parent_task_id && taskMap[t.parent_task_id]) {
+      return `${t.phase}: ${taskMap[t.parent_task_id].name} › ${t.name}`;
+    }
+    return `${t.phase}: ${t.name}`;
   };
 
   const setField = (key: string, value: any) => setForm(f => ({ ...f, [key]: value }));
@@ -226,7 +230,7 @@ export function ProjectDependenciesDialog({
                 <Select value={form.tarea_origen} onValueChange={v => setField('tarea_origen', v)}>
                   <SelectTrigger className="h-8 text-xs"><SelectValue placeholder="Selecciona una tarea..." /></SelectTrigger>
                   <SelectContent>
-                    {tasks.map(t => <SelectItem key={t.id} value={t.id}>{t.phase}: {t.name}</SelectItem>)}
+                    {tasks.map(t => <SelectItem key={t.id} value={t.id}>{taskLabel(t.id)}</SelectItem>)}
                   </SelectContent>
                 </Select>
               </div>
@@ -235,7 +239,7 @@ export function ProjectDependenciesDialog({
                 <Select value={form.tarea_destino} onValueChange={v => setField('tarea_destino', v)}>
                   <SelectTrigger className="h-8 text-xs"><SelectValue placeholder="Selecciona una tarea..." /></SelectTrigger>
                   <SelectContent>
-                    {tasks.map(t => <SelectItem key={t.id} value={t.id}>{t.phase}: {t.name}</SelectItem>)}
+                    {tasks.map(t => <SelectItem key={t.id} value={t.id}>{taskLabel(t.id)}</SelectItem>)}
                   </SelectContent>
                 </Select>
               </div>
