@@ -352,23 +352,23 @@ export default function Projects() {
 
   return (
     <div className="space-y-4">
-      <div className="flex flex-wrap items-center gap-3 justify-between">
-        <div className="flex flex-wrap items-center gap-3">
-          <Input 
-            placeholder="Buscar proyectos..." 
-            value={search} 
-            onChange={e => setSearch(e.target.value)} 
-            className="max-w-xs" 
+      <div className="flex flex-wrap items-center gap-3">
+        <div className="flex min-w-0 flex-[1_1_32rem] items-center gap-2 sm:gap-3">
+          <Input
+            placeholder="Buscar proyectos..."
+            value={search}
+            onChange={e => setSearch(e.target.value)}
+            className="min-w-0 max-w-xs basis-80"
           />
           <Select value={filterSilo} onValueChange={setFilterSilo}>
-            <SelectTrigger className="w-[180px]"><SelectValue placeholder="Todos los silos" /></SelectTrigger>
+            <SelectTrigger className="min-w-0 basis-[180px] [&>svg]:shrink-0"><SelectValue placeholder="Todos los silos" /></SelectTrigger>
             <SelectContent>
               <SelectItem value="all">Todos los silos</SelectItem>
               {Object.entries(SILO_LABELS).filter(([k]) => k !== 'sinsilo' && k !== 'datos_maestros').map(([k, v]) => <SelectItem key={k} value={k}>{v}</SelectItem>)}
             </SelectContent>
           </Select>
           <Select value={filterPriority} onValueChange={setFilterPriority}>
-            <SelectTrigger className="w-[185px]"><SelectValue placeholder="Todas las prioridades" /></SelectTrigger>
+            <SelectTrigger className="min-w-0 basis-[185px] [&>svg]:shrink-0"><SelectValue placeholder="Todas las prioridades" /></SelectTrigger>
             <SelectContent>
               <SelectItem value="all">Todas las prioridades</SelectItem>
               {TASK_PRIORITY_OPTIONS.map(p => (
@@ -377,7 +377,7 @@ export default function Projects() {
             </SelectContent>
           </Select>
         </div>
-        <div className="flex items-center gap-2">
+        <div className="ml-auto flex flex-wrap items-center gap-2">
           {/* Descarga exactamente lo que se ve: silo, búsqueda y estado activos. */}
           <Button variant="outline" onClick={descargarPDF} disabled={exportando || filtered.length === 0}>
             {exportando ? <Loader2 className="mr-2 h-4 w-4 animate-spin" /> : <FileDown className="mr-2 h-4 w-4" />}
