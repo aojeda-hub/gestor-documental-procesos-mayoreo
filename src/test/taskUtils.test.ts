@@ -1,10 +1,12 @@
 import { describe, expect, it } from 'vitest';
 import type { ProjectTask } from '@/types/database';
 import {
-  calculateMainTasksAverageProgress,
+  calculateActivitiesAverageProgress,
+  calculateTaskProgressById,
   computeReorderedPriorityGroup,
   computeSwapWithVisibleNeighbor,
   getNextOrderIndexForPriority,
+  getTaskPath,
   normalizeTaskPriority,
   organizeTasksHierarchy,
 } from '@/lib/taskUtils';
@@ -26,7 +28,7 @@ const makeTask = (overrides: Partial<ProjectTask> & { id: string; name: string }
 });
 
 describe('taskUtils', () => {
-  it('organizes main tasks and subtasks by priority (0 -> 3) and then order_index', () => {
+  it('organizes activity, task and subtask siblings by priority and order', () => {
     const tasks: ProjectTask[] = [
       makeTask({ id: 'm3', name: 'Baja', priority: 3, order_index: 0 }),
       makeTask({ id: 'm1b', name: 'Alta 2', priority: 1, order_index: 1 }),
@@ -34,11 +36,16 @@ describe('taskUtils', () => {
       makeTask({ id: 'm1a', name: 'Alta 1', priority: 1, order_index: 0 }),
       makeTask({ id: 's2', name: 'Sub 2', parent_task_id: 'm0', priority: 2, order_index: 0 }),
       makeTask({ id: 's1', name: 'Sub 1', parent_task_id: 'm0', priority: 0, order_index: 0 }),
+      makeTask({ id: 'leaf2', name: 'Leaf 2', parent_task_id: 's1', order_index: 1 }),
+      makeTask({ id: 'leaf1', name: 'Leaf 1', parent_task_id: 's1', order_index: 0 }),
     ];
 
-    const { mainTasks, subtasksByParent } = organizeTasksHierarchy(tasks);
-    expect(mainTasks.map(t => t.id)).toEqual(['m0', 'm1a', 'm1b', 'm3']);
-    expect(subtasksByParent['m0'].map(t => t.id)).toEqual(['s1', 's2']);
+    const { activities, childrenByParent } = organizeTasksHierarchy(tasks);
+    expect(activities.map(t => t.id)).toEqual(['m0', 'm1a', 'm1b', 'm3']);
+    expect(childrenByParent.m0.map(t => t.id)).toEqual(['s1', 's2']);
+    expect(childrenByParent.s1.map(t => t.id)).toEqual(['leaf1', 'leaf2']);
+    const tasksById = Object.fromEntries(tasks.map(task => [task.id, task]));
+    expect(getTaskPath(tasksById.leaf1, tasksById).map(task => task.id)).toEqual(['m0', 's1', 'leaf1']);
   });
 
   it('moves tasks up and down only within the same priority group', () => {
@@ -90,8 +97,23 @@ describe('taskUtils', () => {
       makeTask({ id: 'm2', name: 'Main 2', progress_percent: 100 }),
     ];
     // m1 averages its subtasks = 50, m2 = 100 -> overall = 75
-    expect(calculateMainTasksAverageProgress(tasks)).toBe(75);
-    expect(calculateMainTasksAverageProgress([])).toBeNull();
+    expect(calculateActivitiesAverageProgress(tasks)).toBe(75);
+    expect(calculateActivitiesAverageProgress([])).toBeNull();
+  });
+
+  it('rolls up subtask progress through each parent without counting descendants as activities', () => {
+    const tasks = [
+      makeTask({ id: 'a', name: 'Activity A', progress_percent: 100 }),
+      makeTask({ id: 'b', name: 'Activity B', progress_percent: 100 }),
+      makeTask({ id: 't1', name: 'Task 1', parent_task_id: 'a', progress_percent: 0 }),
+      makeTask({ id: 't2', name: 'Task 2', parent_task_id: 'a', progress_percent: 25 }),
+      makeTask({ id: 's1', name: 'Subtask 1', parent_task_id: 't1', progress_percent: 100 }),
+      makeTask({ id: 's2', name: 'Subtask 2', parent_task_id: 't1', progress_percent: 25 }),
+    ];
+    const progress = calculateTaskProgressById(tasks);
+    expect(progress.get('t1')).toBe(63);
+    expect(progress.get('a')).toBe(44);
+    expect(calculateActivitiesAverageProgress(tasks)).toBe(72);
   });
 
   it('normalizes out-of-range and empty priority values to default (2)', () => {

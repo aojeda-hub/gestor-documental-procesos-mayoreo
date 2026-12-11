@@ -12,6 +12,7 @@ import { useToast } from '@/hooks/use-toast';
 import { GitBranch, Plus, Trash2, X, ArrowRight } from 'lucide-react';
 import type { ProjectTask, TaskDependency, TipoDependencia } from '@/types/database';
 import { TIPO_DEPENDENCIA_OPTIONS, TIPO_DEPENDENCIA_LABELS, wouldCreateCycle } from '@/lib/dependencyUtils';
+import { getTaskPath } from '@/lib/taskUtils';
 
 interface ProjectDependenciesDialogProps {
   open: boolean;
@@ -76,11 +77,8 @@ export function ProjectDependenciesDialog({
 
   const taskLabel = (id: string) => {
     const t = taskMap[id];
-    if (!t) return 'Tarea eliminada';
-    if (t.parent_task_id && taskMap[t.parent_task_id]) {
-      return `${t.phase}: ${taskMap[t.parent_task_id].name} › ${t.name}`;
-    }
-    return `${t.phase}: ${t.name}`;
+    if (!t) return 'Elemento eliminado';
+    return [t.phase, ...getTaskPath(t, taskMap).map(task => task.name)].join(' › ');
   };
 
   const setField = (key: string, value: any) => setForm(f => ({ ...f, [key]: value }));
@@ -168,7 +166,7 @@ export function ProjectDependenciesDialog({
         <DialogHeader className="border-b pb-3">
           <DialogTitle className="flex items-center gap-2 text-lg">
             <GitBranch className="h-5 w-5 text-purple-600" />
-            <span>🔗 Dependencias entre tareas</span>
+            <span>🔗 Dependencias del proyecto</span>
           </DialogTitle>
           <DialogDescription className="text-xs text-muted-foreground">
             Proyecto: <span className="font-semibold">{projectName}</span>
@@ -180,9 +178,9 @@ export function ProjectDependenciesDialog({
             <Table>
               <TableHeader className="bg-muted/50">
                 <TableRow>
-                  <TableHead>Tarea Origen</TableHead>
+                  <TableHead>Origen</TableHead>
                   <TableHead className="w-[30px]"></TableHead>
-                  <TableHead>Tarea Destino</TableHead>
+                  <TableHead>Destino</TableHead>
                   <TableHead className="w-[140px]">Tipo</TableHead>
                   <TableHead className="w-[90px] text-center">Retraso</TableHead>
                   <TableHead className="w-[70px] text-center">Activa</TableHead>
@@ -226,18 +224,18 @@ export function ProjectDependenciesDialog({
                 </Button>
               </div>
               <div className="space-y-1.5">
-                <Label className="text-xs">Tarea Origen (debe completarse primero)</Label>
+                <Label className="text-xs">Origen (debe completarse primero)</Label>
                 <Select value={form.tarea_origen} onValueChange={v => setField('tarea_origen', v)}>
-                  <SelectTrigger className="h-8 text-xs"><SelectValue placeholder="Selecciona una tarea..." /></SelectTrigger>
+                  <SelectTrigger className="h-8 text-xs"><SelectValue placeholder="Selecciona el origen…" /></SelectTrigger>
                   <SelectContent>
                     {tasks.map(t => <SelectItem key={t.id} value={t.id}>{taskLabel(t.id)}</SelectItem>)}
                   </SelectContent>
                 </Select>
               </div>
               <div className="space-y-1.5">
-                <Label className="text-xs">Tarea Destino (depende de la anterior)</Label>
+                <Label className="text-xs">Destino (depende del origen)</Label>
                 <Select value={form.tarea_destino} onValueChange={v => setField('tarea_destino', v)}>
-                  <SelectTrigger className="h-8 text-xs"><SelectValue placeholder="Selecciona una tarea..." /></SelectTrigger>
+                  <SelectTrigger className="h-8 text-xs"><SelectValue placeholder="Selecciona el destino…" /></SelectTrigger>
                   <SelectContent>
                     {tasks.map(t => <SelectItem key={t.id} value={t.id}>{taskLabel(t.id)}</SelectItem>)}
                   </SelectContent>

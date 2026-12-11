@@ -1,4 +1,4 @@
-import { useEffect, useState, useRef } from 'react';
+import { useEffect, useMemo, useState, useRef } from 'react';
 import { supabase } from '@/integrations/supabase/client';
 import { Dialog, DialogContent, DialogHeader, DialogTitle, DialogDescription } from '@/components/ui/dialog';
 import { Button } from '@/components/ui/button';
@@ -10,6 +10,7 @@ import { Badge } from '@/components/ui/badge';
 import { useToast } from '@/hooks/use-toast';
 import { Paperclip, ExternalLink, Trash2, AlertTriangle, Shield } from 'lucide-react';
 import type { ProyectoRiesgo, ProjectTask, ProbabilidadType, ImpactoType, CategoriaRiesgo, RiesgoEstado } from '@/types/database';
+import { getTaskPath } from '@/lib/taskUtils';
 import {
   calcularNivelRiesgo,
   PROBABILIDAD_OPTIONS,
@@ -41,6 +42,7 @@ export function ProjectRiskFormDialog({
   onSave,
 }: ProjectRiskFormDialogProps) {
   const { toast } = useToast();
+  const tasksById = useMemo(() => Object.fromEntries(tasks.map(task => [task.id, task])), [tasks]);
   const [loading, setLoading] = useState(false);
   const fileInputRef = useRef<HTMLInputElement | null>(null);
   const [uploading, setUploading] = useState(false);
@@ -273,19 +275,16 @@ export function ProjectRiskFormDialog({
                 </Select>
               </div>
               <div className="space-y-1.5">
-                <Label className="text-xs font-medium">Tarea Afectada (opcional)</Label>
+                <Label className="text-xs font-medium">Actividad, tarea o subtarea afectada (opcional)</Label>
                 <Select value={form.tarea_afectada || 'none'} onValueChange={v => setField('tarea_afectada', v === 'none' ? '' : v)}>
                   <SelectTrigger className="h-8 text-xs"><SelectValue placeholder="General / Ninguna" /></SelectTrigger>
                   <SelectContent>
                     <SelectItem value="none">Afecta a toda la fase / General</SelectItem>
-                    {filteredTasks.map(t => {
-                      const parent = t.parent_task_id ? tasks.find(p => p.id === t.parent_task_id) : null;
-                      return (
-                        <SelectItem key={t.id} value={t.id}>
-                          {t.phase}: {parent ? `${parent.name} › ` : ''}{t.name}
-                        </SelectItem>
-                      );
-                    })}
+                    {filteredTasks.map(t => (
+                      <SelectItem key={t.id} value={t.id}>
+                        {[t.phase, ...getTaskPath(t, tasksById).map(task => task.name)].join(' › ')}
+                      </SelectItem>
+                    ))}
                   </SelectContent>
                 </Select>
               </div>

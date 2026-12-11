@@ -24,7 +24,7 @@ import { calculateProjectScheduleVariance, VARIANCE_STATUS_META } from '@/lib/ba
 import {
   TASK_PRIORITY_META,
   TASK_PRIORITY_OPTIONS,
-  calculateMainTasksAverageProgress,
+  calculateActivitiesAverageProgress,
   compareTasksByPriorityAndOrder,
   computeSwapWithVisibleNeighbor,
   getNextOrderIndexForPriority,
@@ -169,9 +169,7 @@ export default function Projects() {
 
       const projectsWithProgress = (projectsData || []).map(project => {
         const projectTasks = (tasksData || []).filter(t => t.project_id === project.id);
-        // Avance real = promedio simple de las tareas principales (si tienen
-        // subtareas, cada tarea principal promedia sus subtareas).
-        const actual_progress = calculateMainTasksAverageProgress(projectTasks as unknown as ProjectTask[]);
+        const actual_progress = calculateActivitiesAverageProgress(projectTasks);
 
         let planned_progress: number | null = null;
         if (project.start_date && project.end_date) {
@@ -626,7 +624,7 @@ export default function Projects() {
                             <CalendarRange className="h-4 w-4 mr-2 text-purple-600" /> Cronograma
                           </DropdownMenuItem>
                           <DropdownMenuItem onClick={() => { setSelectedProject(project); setTasksDialogOpen(true); }}>
-                            <ListChecks className="h-4 w-4 mr-2 text-blue-600" /> Gestionar Tareas
+                            <ListChecks className="h-4 w-4 mr-2 text-blue-600" /> Gestionar actividades
                           </DropdownMenuItem>
                           <DropdownMenuItem onClick={() => { setSelectedProject(project); setDocsDialogOpen(true); }}>
                             <Paperclip className="h-4 w-4 mr-2 text-emerald-600" /> Documentos de soporte

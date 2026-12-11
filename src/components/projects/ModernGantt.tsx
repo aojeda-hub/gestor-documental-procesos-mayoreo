@@ -2,7 +2,7 @@ import { useMemo } from 'react';
 import { format, startOfYear, addMonths, eachMonthOfInterval, endOfYear, isWithinInterval, differenceInDays, startOfMonth, endOfMonth, addDays } from 'date-fns';
 import { es } from 'date-fns/locale';
 import type { ProjectTask, ProyectoRiesgo, ProjectMilestone } from '@/types/database';
-import { organizeTasksHierarchy } from '@/lib/taskUtils';
+import { organizeTasksHierarchy, TASK_LEVEL_LABELS } from '@/lib/taskUtils';
 
 interface ModernGanttProps {
   tasks: ProjectTask[];
@@ -20,23 +20,20 @@ export function ModernGantt({ tasks, risks = [], criticalTaskIds, milestones = [
   const yearStart = startOfYear(today);
   const yearEnd = endOfYear(today);
 
-  // Group tasks by phase, sorted by priority & order_index with subtasks nested below their parent
+  // Keep the full hierarchy even when an ancestor has no scheduled dates.
   const groupedTasks = useMemo(() => {
-    const groups: Record<string, { task: ProjectTask; isSubtask: boolean }[]> = {};
+    const groups: Record<string, { task: ProjectTask; level: number }[]> = {};
     PHASES.forEach(p => {
       const phaseAll = tasks.filter(t => t.phase === p);
-      const { mainTasks, subtasksByParent } = organizeTasksHierarchy(phaseAll);
-      const flattened: { task: ProjectTask; isSubtask: boolean }[] = [];
-      for (const main of mainTasks) {
-        if (main.start_date && main.end_date) {
-          flattened.push({ task: main, isSubtask: false });
+      const { activities, childrenByParent } = organizeTasksHierarchy(phaseAll);
+      const flattened: { task: ProjectTask; level: number }[] = [];
+      const visit = (task: ProjectTask, level: number) => {
+        if (task.start_date && task.end_date) {
+          flattened.push({ task, level });
         }
-        for (const sub of subtasksByParent[main.id] || []) {
-          if (sub.start_date && sub.end_date) {
-            flattened.push({ task: sub, isSubtask: true });
-          }
-        }
-      }
+        childrenByParent[task.id]?.forEach(child => visit(child, level + 1));
+      };
+      activities.forEach(activity => visit(activity, 0));
       groups[p] = flattened;
     });
     return groups;
@@ -151,7 +148,7 @@ export function ModernGantt({ tasks, risks = [], criticalTaskIds, milestones = [
                 </div>
 
                 {/* Task Rows */}
-                {phaseTasks.map(({ task, isSubtask }) => {
+                {phaseTasks.map(({ task, level }) => {
                   const tStart = new Date(task.start_date!);
                   const tEnd = new Date(task.end_date!);
                   const tDuration = getTaskDuration(task.start_date!, task.end_date!);
@@ -160,9 +157,9 @@ export function ModernGantt({ tasks, risks = [], criticalTaskIds, milestones = [
 
                   return (
                     <div key={task.id} className={`flex items-center min-h-[40px] hover:bg-slate-100/30 transition-colors ${isCritical ? 'bg-red-50/60' : ''}`}>
-                      <div className={`w-[200px] flex-shrink-0 pr-4 ${isSubtask ? 'pl-8' : 'pl-4'}`}>
-                        <div className={`text-white text-[10px] font-medium py-1.5 px-3 rounded-md truncate flex items-center justify-between ${isCritical ? 'bg-red-600 ring-2 ring-red-300' : isSubtask ? 'bg-[#7c9eff]' : 'bg-[#5c85ff]'}`}>
-                          <span className="truncate">{isSubtask ? '↳ ' : ''}{isCritical ? '🔺 ' : ''}{task.name}</span>
+                      <div className={`w-[200px] flex-shrink-0 pr-4 ${level === 2 ? 'pl-12' : level === 1 ? 'pl-8' : 'pl-4'}`}>
+                        <div className={`text-white text-[10px] font-medium py-1.5 px-3 rounded-md truncate flex items-center justify-between ${isCritical ? 'bg-red-600 ring-2 ring-red-300' : level > 0 ? 'bg-[#7c9eff]' : 'bg-[#5c85ff]'}`}>
+                          <span className="truncate">{level > 0 ? '↳ ' : ''}{isCritical ? '🔺 ' : ''}{task.name}</span>
                           {hasRisk && <span className="text-amber-300 ml-1 font-bold shrink-0" title="Riesgo asociado">⚠️</span>}
                         </div>
                       </div>
@@ -176,7 +173,7 @@ export function ModernGantt({ tasks, risks = [], criticalTaskIds, milestones = [
                               ? 'h-5 -my-0.5 bg-red-600 ring-2 ring-red-300'
                               : `h-4 ${task.status === 'Pendiente' ? 'bg-red-500' : (today > tEnd ? 'bg-orange-500' : 'bg-green-500')}`
                           }`}
-                          title={isCritical ? 'Tarea crítica: un atraso aquí atrasa el fin del proyecto' : undefined}
+                          title={isCritical ? `Un atraso en esta ${TASK_LEVEL_LABELS[level]} atrasa el fin del proyecto` : undefined}
                           style={{
                             left: `${getLeftOffset(task.start_date!)}%`,
                             width: `${getWidth(task.start_date!, task.end_date!)}%`

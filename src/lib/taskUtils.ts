@@ -66,32 +66,47 @@ export function compareTasksByPriorityAndOrder(
 }
 
 export interface OrganizedTasks<T extends ProjectTask = ProjectTask> {
-  mainTasks: T[];
-  subtasksByParent: Record<string, T[]>;
+  activities: T[];
+  childrenByParent: Record<string, T[]>;
 }
 
 /**
- * Splits a list of tasks into sorted main tasks (parent_task_id == null) and
- * a map of sorted subtasks keyed by their parent task id.
+ * Groups activities and their descendants, sorting each set of siblings.
  */
 export function organizeTasksHierarchy<T extends ProjectTask>(tasks: T[]): OrganizedTasks<T> {
-  const mainTasks: T[] = [];
-  const subtasksByParent: Record<string, T[]> = {};
+  const activities: T[] = [];
+  const childrenByParent: Record<string, T[]> = {};
   const knownIds = new Set(tasks.map(t => t.id));
 
   for (const task of tasks) {
     if (task.parent_task_id && knownIds.has(task.parent_task_id)) {
-      (subtasksByParent[task.parent_task_id] ||= []).push(task);
+      (childrenByParent[task.parent_task_id] ||= []).push(task);
     } else {
-      mainTasks.push(task);
+      activities.push(task);
     }
   }
 
-  mainTasks.sort(compareTasksByPriorityAndOrder);
-  Object.values(subtasksByParent).forEach(list => list.sort(compareTasksByPriorityAndOrder));
+  activities.sort(compareTasksByPriorityAndOrder);
+  Object.values(childrenByParent).forEach(list => list.sort(compareTasksByPriorityAndOrder));
 
-  return { mainTasks, subtasksByParent };
+  return { activities, childrenByParent };
 }
+
+type TaskWithParent = Pick<ProjectTask, 'id' | 'parent_task_id'>;
+type TaskWithProgress = TaskWithParent & Pick<ProjectTask, 'progress_percent'> & { status: string };
+
+export function getTaskPath<T extends TaskWithParent>(task: T, tasksById: Record<string, T>): T[] {
+  const path = [task];
+  let parentId = task.parent_task_id;
+  while (parentId && path.length < 3 && tasksById[parentId]) {
+    const parent = tasksById[parentId];
+    path.unshift(parent);
+    parentId = parent.parent_task_id;
+  }
+  return path;
+}
+
+export const TASK_LEVEL_LABELS = ['actividad', 'tarea', 'subtarea'] as const;
 
 /**
  * Computes sequential order_index updates after moving `taskId` up or down among
@@ -188,33 +203,37 @@ export function getNextOrderIndexForPriority(
 }
 
 /**
- * Computes simple average progress across main tasks. If a main task has subtasks,
- * its effective progress is the rounded average of its subtasks' progress_percent.
+ * Rolls up progress from subtasks through tasks to activities.
  */
-export function calculateMainTasksAverageProgress(
-  tasks: Pick<ProjectTask, 'id' | 'parent_task_id' | 'progress_percent' | 'status'>[]
-): number | null {
-  const mainTasks = tasks.filter(t => !t.parent_task_id);
-  if (mainTasks.length === 0) return null;
-
-  const subtasksByParent = new Map<string, number[]>();
-  for (const t of tasks) {
-    if (!t.parent_task_id) continue;
-    const pct = t.status === 'Completada' ? 100 : Number(t.progress_percent ?? 0);
-    const list = subtasksByParent.get(t.parent_task_id) || [];
-    list.push(pct);
-    subtasksByParent.set(t.parent_task_id, list);
+export function calculateTaskProgressById(tasks: TaskWithProgress[]): Map<string, number> {
+  const childrenByParent = new Map<string, TaskWithProgress[]>();
+  for (const task of tasks) {
+    if (!task.parent_task_id) continue;
+    const siblings = childrenByParent.get(task.parent_task_id) ?? [];
+    siblings.push(task);
+    childrenByParent.set(task.parent_task_id, siblings);
   }
 
-  const total = mainTasks.reduce((sum, t) => {
-    const subs = subtasksByParent.get(t.id);
-    if (subs && subs.length > 0) {
-      const avg = Math.round(subs.reduce((s, p) => s + p, 0) / subs.length);
-      return sum + avg;
+  const progressById = new Map<string, number>();
+  const visit = (task: TaskWithProgress) => {
+    const children = childrenByParent.get(task.id);
+    let progress = task.status === 'Completada' ? 100 : Number(task.progress_percent ?? 0);
+    if (children?.length) {
+      const total = children.reduce((sum, child) => sum + visit(child), 0);
+      progress = total === 100 * children.length ? 100 : Math.min(99, Math.round(total / children.length));
     }
-    const pct = t.status === 'Completada' ? 100 : Number(t.progress_percent ?? 0);
-    return sum + pct;
-  }, 0);
+    progressById.set(task.id, progress);
+    return progress;
+  };
 
-  return total / mainTasks.length;
+  const knownIds = new Set(tasks.map(task => task.id));
+  tasks.filter(task => !task.parent_task_id || !knownIds.has(task.parent_task_id)).forEach(visit);
+  return progressById;
+}
+
+export function calculateActivitiesAverageProgress(tasks: TaskWithProgress[]): number | null {
+  const activities = tasks.filter(task => !task.parent_task_id);
+  if (!activities.length) return null;
+  const progressById = calculateTaskProgressById(tasks);
+  return activities.reduce((sum, activity) => sum + (progressById.get(activity.id) ?? 0), 0) / activities.length;
 }
