@@ -36,7 +36,8 @@ function computeMilestoneDate(fraction: number, startStr?: string | null, endStr
  */
 export async function ensureProjectMilestones(
   projectId: string,
-  project: { start_date?: string | null; end_date?: string | null }
+  project: { start_date?: string | null; end_date?: string | null },
+  { seed = true } = {}
 ): Promise<ProjectMilestone[]> {
   const { data: existing, error } = await supabase
     .from('hitos')
@@ -49,8 +50,8 @@ export async function ensureProjectMilestones(
     return [];
   }
 
-  if (existing && existing.length > 0) {
-    return existing as ProjectMilestone[];
+  if (!seed || existing?.length) {
+    return (existing || []) as ProjectMilestone[];
   }
 
   const today = new Date().toISOString().split('T')[0];

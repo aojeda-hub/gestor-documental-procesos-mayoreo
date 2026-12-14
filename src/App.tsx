@@ -22,7 +22,7 @@ const Seguimientos = lazy(() => import("@/pages/Seguimientos"));
 const Skills = lazy(() => import("@/pages/Skills"));
 const Users = lazy(() => import("@/pages/Users"));
 const Admin = lazy(() => import("@/pages/Admin"));
-import type { AppRole } from "@/types/database";
+import { hasProjectViewerAccessOnly, type AppRole } from "@/types/database";
 
 const queryClient = new QueryClient();
 
@@ -34,11 +34,16 @@ const Loading = () => <div className="flex min-h-screen items-center justify-cen
  * tener cualquiera de los roles del sistema. La BD (RLS) es la protección
  * real; esto evita entrar a pantallas no permitidas escribiendo la URL.
  */
-function ProtectedRoute({ children, roles: allowed }: { children: React.ReactNode; roles?: AppRole[] }) {
+function ProtectedRoute({ children, roles: allowed, allowViewer = false }: {
+  children: React.ReactNode;
+  roles?: AppRole[];
+  allowViewer?: boolean;
+}) {
   const { user, loading, roles, rolesLoaded } = useAuth();
   if (loading) return <Loading />;
   if (!user) return <Navigate to="/auth" replace />;
   if (!rolesLoaded) return <Loading />;
+  if (hasProjectViewerAccessOnly(roles) && !allowViewer) return <Navigate to="/proyectos" replace />;
   const permitido = allowed ? allowed.some((r) => roles.includes(r)) : roles.length > 0;
   if (!permitido) {
     if (roles.length > 0) return <Navigate to="/" replace />;
@@ -73,7 +78,7 @@ const App = () => (
             <Route path="/documentos" element={<ProtectedRoute roles={["admin", "responsable_metodos"]}><Documents /></ProtectedRoute>} />
             <Route path="/mapa-procesos" element={<ProtectedRoute roles={["admin", "responsable_metodos"]}><MapaProcesos /></ProtectedRoute>} />
             <Route path="/indicadores" element={<ProtectedRoute><Indicators /></ProtectedRoute>} />
-            <Route path="/proyectos" element={<ProtectedRoute><Projects /></ProtectedRoute>} />
+            <Route path="/proyectos" element={<ProtectedRoute allowViewer><Projects /></ProtectedRoute>} />
             <Route path="/seguimientos" element={<ProtectedRoute><Seguimientos /></ProtectedRoute>} />
             <Route path="/bpa" element={<ProtectedRoute roles={["admin", "responsable_metodos"]}><BPA /></ProtectedRoute>} />
             <Route path="/desarrollos" element={<ProtectedRoute><Desarrollos /></ProtectedRoute>} />

@@ -9,6 +9,7 @@ import { Badge } from '@/components/ui/badge';
 import { Checkbox } from '@/components/ui/checkbox';
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@/components/ui/select';
 import { useToast } from '@/hooks/use-toast';
+import { usePermissions } from '@/hooks/usePermissions';
 import { Flag, Plus, Pencil, Trash2, X } from 'lucide-react';
 import type { ProjectMilestone, ProjectPhase } from '@/types/database';
 import { ensureProjectMilestones, getMilestoneStatus, MILESTONE_STATUS_META } from '@/lib/milestoneDefaults';
@@ -47,6 +48,7 @@ export function ProjectMilestonesDialog({
   canDelete = false,
 }: ProjectMilestonesDialogProps) {
   const { toast } = useToast();
+  const { canEditProjectPlanning } = usePermissions();
   const [milestones, setMilestones] = useState<ProjectMilestone[]>([]);
   const [loading, setLoading] = useState(false);
   const [showForm, setShowForm] = useState(false);
@@ -59,7 +61,7 @@ export function ProjectMilestonesDialog({
       const data = await ensureProjectMilestones(projectId, {
         start_date: projectStartDate,
         end_date: projectEndDate,
-      });
+      }, { seed: canEditProjectPlanning });
       setMilestones(data.slice().sort((a, b) => a.orden - b.orden));
     } catch (err: any) {
       toast({ title: 'Error al cargar hitos', description: err.message, variant: 'destructive' });
@@ -182,7 +184,7 @@ export function ProjectMilestonesDialog({
               const meta = MILESTONE_STATUS_META[status];
               return (
                 <div key={m.id} className="flex items-start gap-3 p-3 rounded-lg border bg-card">
-                  <Checkbox checked={m.completado} onCheckedChange={() => toggleCompletado(m)} className="mt-1" />
+                  <Checkbox checked={m.completado} disabled={!canEditProjectPlanning} onCheckedChange={() => toggleCompletado(m)} className="mt-1" />
                   <div className="flex-1 min-w-0">
                     <div className="flex items-center gap-2 flex-wrap">
                       <span className={`font-medium text-sm ${m.completado ? 'line-through text-muted-foreground' : ''}`}>
@@ -198,9 +200,9 @@ export function ProjectMilestonesDialog({
                     </div>
                   </div>
                   <div className="flex items-center gap-1 shrink-0">
-                    <Button size="icon" variant="ghost" onClick={() => openEditForm(m)} title="Editar hito">
+                    {canEditProjectPlanning && <Button size="icon" variant="ghost" onClick={() => openEditForm(m)} title="Editar hito">
                       <Pencil className="h-3.5 w-3.5 text-muted-foreground" />
-                    </Button>
+                    </Button>}
                     {canDelete && (
                       <Button size="icon" variant="ghost" onClick={() => deleteMilestone(m.id)} title="Eliminar hito">
                         <Trash2 className="h-3.5 w-3.5 text-red-500" />
@@ -212,7 +214,7 @@ export function ProjectMilestonesDialog({
             })
           )}
 
-          {showForm && (
+          {canEditProjectPlanning && showForm && (
             <div className="space-y-3 p-3 rounded-lg border bg-muted/30">
               <div className="flex items-center justify-between">
                 <h4 className="font-bold text-xs text-primary">◆ {editingId ? 'EDITAR HITO' : 'NUEVO HITO'}</h4>
@@ -252,7 +254,7 @@ export function ProjectMilestonesDialog({
           )}
         </div>
 
-        {!showForm && (
+        {canEditProjectPlanning && !showForm && (
           <div className="pt-3 border-t">
             <Button variant="outline" size="sm" onClick={openAddForm} className="gap-1.5 text-xs">
               <Plus className="h-4 w-4" /> Agregar Hito

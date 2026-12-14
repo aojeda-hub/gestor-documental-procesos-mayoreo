@@ -3,9 +3,13 @@ export type SiloType = 'compras' | 'logistica' | 'ventas' | 'personal' | 'contro
 export type EmpresaType = 'mayoreo' | 'beconsult' | 'epa';
 export type IndicatorType = 'eficiencia' | 'eficacia' | 'efectividad' | 'calidad' | 'productividad' | 'cumplimiento';
 export type FrequencyType = 'diario' | 'semanal' | 'quincenal' | 'mensual' | 'trimestral' | 'semestral' | 'anual';
-export type AppRole = 'admin' | 'colaborador' | 'responsable_metodos';
+export type AppRole = 'admin' | 'colaborador' | 'responsable_metodos' | 'viewer';
+
+export const hasProjectViewerAccessOnly = (roles: AppRole[]) =>
+  roles.length === 1 && roles[0] === 'viewer';
 
 export const ROLE_LABELS: Record<AppRole, string> = {
+  viewer: 'Visor',
   admin: 'Administrador',
   colaborador: 'Colaborador',
   responsable_metodos: 'Responsable de Métodos',

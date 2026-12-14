@@ -5,6 +5,7 @@ import { Button } from '@/components/ui/button';
 import { Badge } from '@/components/ui/badge';
 import { Card, CardContent } from '@/components/ui/card';
 import { useToast } from '@/hooks/use-toast';
+import { usePermissions } from '@/hooks/usePermissions';
 import { Camera, RefreshCcw, CalendarRange, ShieldAlert, Flag, GitBranch, Zap } from 'lucide-react';
 import type { ProjectTask, TaskDependency, ProyectoRiesgo, ProjectMilestone } from '@/types/database';
 import { calculateCriticalPath } from '@/lib/criticalPathUtils';
@@ -43,6 +44,7 @@ export function ProjectScheduleDialog({
   onOpenDependencies,
 }: ProjectScheduleDialogProps) {
   const { toast } = useToast();
+  const { projectsOnly } = usePermissions();
   const [saving, setSaving] = useState(false);
 
   const criticalPath = useMemo(() => calculateCriticalPath(tasks, dependencies), [tasks, dependencies]);
@@ -145,12 +147,13 @@ export function ProjectScheduleDialog({
           ) : (
             <div className="flex items-center justify-between gap-3 p-3 rounded-lg border border-dashed bg-muted/20">
               <div className="text-xs text-muted-foreground">
-                Todavía no hay línea base. Guárdala para poder medir a futuro qué tanto se desvía el cronograma real de lo planeado.
+                Todavía no hay línea base.
+                {!projectsOnly && ' Guárdala para poder medir a futuro qué tanto se desvía el cronograma real de lo planeado.'}
               </div>
-              <Button size="sm" onClick={saveBaseline} disabled={saving || schedulableTasks.length === 0} className="gap-1.5 shrink-0">
+              {!projectsOnly && <Button size="sm" onClick={saveBaseline} disabled={saving || schedulableTasks.length === 0} className="gap-1.5 shrink-0">
                 <Camera className="h-3.5 w-3.5" />
                 {saving ? 'Guardando...' : 'Guardar Línea Base'}
-              </Button>
+              </Button>}
             </div>
           )}
 
@@ -174,7 +177,7 @@ export function ProjectScheduleDialog({
                 {dependencies.length > 0 && <Badge className="bg-purple-600 text-white text-[10px] px-1.5 py-0 h-4">{dependencies.length}</Badge>}
               </Button>
             )}
-            {summary && (
+            {summary && !projectsOnly && (
               <Button size="sm" variant="outline" onClick={saveBaseline} disabled={saving} className="gap-1.5 text-xs ml-auto">
                 <RefreshCcw className="h-3.5 w-3.5" />
                 {saving ? 'Guardando...' : 'Actualizar Línea Base'}

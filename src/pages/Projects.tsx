@@ -85,7 +85,7 @@ function businessDaysBetween(start: Date, end: Date): number {
 }
 
 export default function Projects() {
-  const { canEditProject, canDeleteProject } = usePermissions();
+  const { canCreateProject, canEditProject, canDeleteProject, projectsOnly } = usePermissions();
   const { toast } = useToast();
   const [projects, setProjects] = useState<(Project & { actual_progress: number | null; planned_progress: number | null; phases: ProjectPhase[]; scheduleVariance: ReturnType<typeof calculateProjectScheduleVariance> })[]>([]);
   const [objetivos, setObjetivos] = useState<ObjetivoEstrategico[]>([]);
@@ -198,7 +198,7 @@ export default function Projects() {
       // Si el avance real ya llegó a 100% pero el estado se había quedado en
       // "En progreso" (nadie lo marcó a mano), lo completamos solo. No toca
       // "Cancelado" ni "Detenido": esas son decisiones explícitas del usuario.
-      const aCompletar = projectsWithProgress.filter(p => p.actual_progress === 100 && p.estado === 'en_progreso');
+      const aCompletar = projectsWithProgress.filter(p => p.actual_progress === 100 && p.estado === 'en_progreso' && canEditProject(p));
       if (aCompletar.length > 0) {
         const { error: completeError } = await supabase
           .from('projects')
@@ -231,7 +231,7 @@ export default function Projects() {
     const { data: risksData } = await supabase.from('riesgos').select('*').eq('proyecto_id', id);
     setProjectRisks((risksData || []) as ProyectoRiesgo[]);
 
-    const milestones = await ensureProjectMilestones(id, projectDates || {});
+    const milestones = await ensureProjectMilestones(id, projectDates || {}, { seed: !projectsOnly });
     setProjectMilestones(milestones);
   };
 
@@ -240,7 +240,14 @@ export default function Projects() {
     setObjetivos((data || []) as ObjetivoEstrategico[]);
   };
 
-  useEffect(() => { fetchProjects(); fetchObjetivos(); fetchCertAbiertas(); fetchSeguimientosPendientes(); }, []);
+  useEffect(() => {
+    fetchProjects();
+    fetchObjetivos();
+    if (!projectsOnly) {
+      fetchCertAbiertas();
+      fetchSeguimientosPendientes();
+    }
+  }, [projectsOnly]);
 
   const objetivoById = new Map(objetivos.map(o => [o.id, o]));
 
@@ -380,24 +387,32 @@ export default function Projects() {
         </div>
         <div className="ml-auto flex flex-wrap items-center gap-2">
           {/* Descarga exactamente lo que se ve: silo, búsqueda y estado activos. */}
-          <Button variant="outline" onClick={descargarPDF} disabled={exportando || filtered.length === 0}>
-            {exportando ? <Loader2 className="mr-2 h-4 w-4 animate-spin" /> : <FileDown className="mr-2 h-4 w-4" />}
-            Descargar PDF
-          </Button>
-          <Button variant="outline" onClick={() => { setCertificaErpLinkedProject(null); setCertificaErpOpen(true); }}>
-            <FileCheck2 className="mr-2 h-4 w-4" /> CertificaERP
-          </Button>
-          <Button onClick={() => { setSelectedProject(null); setFormDialogOpen(true); }}>
-            <Plus className="mr-2 h-4 w-4" /> Nuevo Proyecto
-          </Button>
+          {!projectsOnly && (
+            <>
+              <Button variant="outline" onClick={descargarPDF} disabled={exportando || filtered.length === 0}>
+                {exportando ? <Loader2 className="mr-2 h-4 w-4 animate-spin" /> : <FileDown className="mr-2 h-4 w-4" />}
+                Descargar PDF
+              </Button>
+              <Button variant="outline" onClick={() => { setCertificaErpLinkedProject(null); setCertificaErpOpen(true); }}>
+                <FileCheck2 className="mr-2 h-4 w-4" /> CertificaERP
+              </Button>
+            </>
+          )}
+          {canCreateProject && (
+            <Button onClick={() => { setSelectedProject(null); setFormDialogOpen(true); }}>
+              <Plus className="mr-2 h-4 w-4" /> Nuevo Proyecto
+            </Button>
+          )}
         </div>
       </div>
 
-      <CertificaERPDialog
-        open={certificaErpOpen}
-        onOpenChange={(v) => { setCertificaErpOpen(v); if (!v) fetchCertAbiertas(); }}
-        linkedProject={certificaErpLinkedProject ?? undefined}
-      />
+      {!projectsOnly && (
+        <CertificaERPDialog
+          open={certificaErpOpen}
+          onOpenChange={(v) => { setCertificaErpOpen(v); if (!v) fetchCertAbiertas(); }}
+          linkedProject={certificaErpLinkedProject ?? undefined}
+        />
+      )}
 
       <Tabs value={activeTab} onValueChange={setActiveTab} className="space-y-4">
         <TabsList>
@@ -627,7 +642,7 @@ export default function Projects() {
                             <CalendarRange className="h-4 w-4 mr-2 text-purple-600" /> Cronograma
                           </DropdownMenuItem>
                           <DropdownMenuItem onClick={() => { setSelectedProject(project); setTasksDialogOpen(true); }}>
-                            <ListChecks className="h-4 w-4 mr-2 text-blue-600" /> Gestionar actividades
+                            <ListChecks className="h-4 w-4 mr-2 text-blue-600" /> {projectsOnly ? 'Ver actividades' : 'Gestionar actividades'}
                           </DropdownMenuItem>
                           <DropdownMenuItem onClick={() => { setSelectedProject(project); setDocsDialogOpen(true); }}>
                             <Paperclip className="h-4 w-4 mr-2 text-emerald-600" /> Documentos de soporte
@@ -635,30 +650,34 @@ export default function Projects() {
                           <DropdownMenuItem onClick={() => { setSelectedProject(project); setIshikawaDialogOpen(true); }}>
                             <Fish className="h-4 w-4 mr-2 text-cyan-600" /> Análisis de Ishikawa
                           </DropdownMenuItem>
-                          <DropdownMenuItem onClick={() => { setSelectedProject(project); setSeguimientosDialogOpen(true); }}>
-                            <ClipboardList className="h-4 w-4 mr-2 text-amber-600" />
-                            Seguimientos
-                            {!!seguimientosPendientes.get(project.id) && (
-                              <Badge className="ml-auto h-4 min-w-4 px-1 text-[9px] bg-amber-500 hover:bg-amber-500 text-white border-0">
-                                {seguimientosPendientes.get(project.id)}
-                              </Badge>
-                            )}
-                          </DropdownMenuItem>
-                          <DropdownMenuItem
-                            onClick={() => {
-                              setSelectedProject(project);
-                              setCertificaErpLinkedProject({ id: project.id, name: project.name });
-                              setCertificaErpOpen(true);
-                            }}
-                          >
-                            <FileCheck2 className="h-4 w-4 mr-2 text-indigo-600" />
-                            CertificaERP
-                            {!!certAbiertas.get(project.id) && (
-                              <Badge className="ml-auto h-4 min-w-4 px-1 text-[9px] bg-rose-500 hover:bg-rose-500 text-white border-0">
-                                {certAbiertas.get(project.id)}
-                              </Badge>
-                            )}
-                          </DropdownMenuItem>
+                          {!projectsOnly && (
+                            <>
+                              <DropdownMenuItem onClick={() => { setSelectedProject(project); setSeguimientosDialogOpen(true); }}>
+                                <ClipboardList className="h-4 w-4 mr-2 text-amber-600" />
+                                Seguimientos
+                                {!!seguimientosPendientes.get(project.id) && (
+                                  <Badge className="ml-auto h-4 min-w-4 px-1 text-[9px] bg-amber-500 hover:bg-amber-500 text-white border-0">
+                                    {seguimientosPendientes.get(project.id)}
+                                  </Badge>
+                                )}
+                              </DropdownMenuItem>
+                              <DropdownMenuItem
+                                onClick={() => {
+                                  setSelectedProject(project);
+                                  setCertificaErpLinkedProject({ id: project.id, name: project.name });
+                                  setCertificaErpOpen(true);
+                                }}
+                              >
+                                <FileCheck2 className="h-4 w-4 mr-2 text-indigo-600" />
+                                CertificaERP
+                                {!!certAbiertas.get(project.id) && (
+                                  <Badge className="ml-auto h-4 min-w-4 px-1 text-[9px] bg-rose-500 hover:bg-rose-500 text-white border-0">
+                                    {certAbiertas.get(project.id)}
+                                  </Badge>
+                                )}
+                              </DropdownMenuItem>
+                            </>
+                          )}
                           {(canEditProject(project) || canDeleteProject(project)) && <DropdownMenuSeparator />}
                           {canEditProject(project) && (
                             <DropdownMenuItem onClick={() => { setSelectedProject(project); setFormDialogOpen(true); }}>
@@ -758,7 +777,7 @@ export default function Projects() {
         />
       )}
 
-      {selectedProject && (
+      {selectedProject && !projectsOnly && (
         <ProjectSeguimientosDialog
           open={seguimientosDialogOpen}
           onOpenChange={(v) => { setSeguimientosDialogOpen(v); if (!v) fetchSeguimientosPendientes(); }}

@@ -139,6 +139,11 @@ export function UserModal({ open, onOpenChange, user, onSave, loading }: UserMod
               </Button>
             </div>
             <div className="space-y-2">
+              {userRoles.some(({ role }) => role === 'viewer') && (
+                <p className="text-xs text-muted-foreground">
+                  Asigna solo Visor para limitar el acceso a Proyectos en modo de lectura.
+                </p>
+              )}
               {userRoles.map((role, index) => (
                 <div key={index} className="flex items-center gap-2">
                   <Select value={role.role || 'colaborador'} onValueChange={v => {

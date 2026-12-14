@@ -26,7 +26,7 @@ export function AuthProvider({ children }: { children: ReactNode }) {
   const [roles, setRoles] = useState<AppRole[]>([]);
   const [silos, setSilos] = useState<SiloType[]>([]);
   const [loading, setLoading] = useState(true);
-  const [rolesLoaded, setRolesLoaded] = useState(false);
+  const [loadedUserId, setLoadedUserId] = useState<string | null>(null);
 
   useEffect(() => {
     // Supabase revalida la sesión al volver a la pestaña (y al refrescar el
@@ -53,28 +53,31 @@ export function AuthProvider({ children }: { children: ReactNode }) {
   }, []);
 
   const userId = user?.id ?? null;
+  const rolesLoaded = userId !== null && loadedUserId === userId;
 
   useEffect(() => {
     if (!user) {
       setProfile(null);
       setRoles([]);
       setSilos([]);
-      setRolesLoaded(false);
+      setLoadedUserId(null);
       return;
     }
-    setRolesLoaded(false);
+    let cancelled = false;
     const fetchData = async () => {
       const [profileRes, rolesRes, silosRes] = await Promise.all([
         supabase.from('profiles').select('*').eq('user_id', user.id).single(),
         supabase.from('user_roles').select('role').eq('user_id', user.id),
         supabase.from('user_silos').select('silo').eq('user_id', user.id),
       ]);
-      if (profileRes.data) setProfile(profileRes.data as unknown as Profile);
+      if (cancelled) return;
+      setProfile(profileRes.data as unknown as Profile | null);
       setRoles(((rolesRes.data ?? []) as unknown as { role: AppRole }[]).map(r => r.role));
       setSilos(((silosRes.data ?? []) as unknown as { silo: SiloType }[]).map(s => s.silo));
-      setRolesLoaded(true);
+      setLoadedUserId(user.id);
     };
     fetchData();
+    return () => { cancelled = true; };
   // Se recargan perfil/roles/silos solo cuando cambia el usuario, no en cada
   // revalidación de la sesión.
   // eslint-disable-next-line react-hooks/exhaustive-deps

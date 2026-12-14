@@ -8,6 +8,7 @@ import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from '@/components/ui/table';
 import { Card, CardContent } from '@/components/ui/card';
 import { useToast } from '@/hooks/use-toast';
+import { usePermissions } from '@/hooks/usePermissions';
 import {
   AlertTriangle, Plus, Search, Filter, Grid, List, Edit2, Trash2, CheckCircle2, ShieldAlert, ExternalLink, Link2, ChevronRight,
 } from 'lucide-react';
@@ -43,6 +44,7 @@ export function ProjectRisksDialog({
   canDelete = false,
 }: ProjectRisksDialogProps) {
   const { toast } = useToast();
+  const { canEditProjectPlanning } = usePermissions();
   const [riesgos, setRiesgos] = useState<ProyectoRiesgo[]>([]);
   const [loading, setLoading] = useState(false);
   const [search, setSearch] = useState('');
@@ -181,7 +183,7 @@ export function ProjectRisksDialog({
           {/* Controls Bar */}
           <div className="flex flex-wrap items-center justify-between gap-3">
             <div className="flex items-center gap-2">
-              <Button
+              {canEditProjectPlanning && <Button
                 onClick={() => {
                   setSelectedRiskToEdit(null);
                   setFormDialogOpen(true);
@@ -190,7 +192,7 @@ export function ProjectRisksDialog({
               >
                 <Plus className="h-4 w-4" />
                 <span>Identificar Riesgo</span>
-              </Button>
+              </Button>}
 
               <div className="relative">
                 <Search className="h-3.5 w-3.5 absolute left-2.5 top-2.5 text-muted-foreground" />
@@ -298,6 +300,7 @@ export function ProjectRisksDialog({
                         <TableCell className="text-center">
                           <Select
                             value={r.estado}
+                            disabled={!canEditProjectPlanning}
                             onValueChange={(v: RiesgoEstado) => updateEstadoRiesgo(r.id, v)}
                           >
                             <SelectTrigger className="h-6 text-[10px] px-1.5"><SelectValue /></SelectTrigger>
@@ -308,7 +311,7 @@ export function ProjectRisksDialog({
                         </TableCell>
                         <TableCell className="text-right">
                           <div className="flex items-center justify-end gap-1">
-                            <Button
+                            {canEditProjectPlanning && <Button
                               size="icon"
                               variant="ghost"
                               onClick={() => {
@@ -318,7 +321,7 @@ export function ProjectRisksDialog({
                               title="Editar riesgo"
                             >
                               <Edit2 className="h-3.5 w-3.5 text-muted-foreground" />
-                            </Button>
+                            </Button>}
                             {canDelete && (
                               <Button
                                 size="icon"
@@ -388,11 +391,11 @@ export function ProjectRisksDialog({
                                 {cellRiesgos.map((r, idx) => (
                                   <div
                                     key={r.id}
-                                    onClick={() => {
+                                    onClick={canEditProjectPlanning ? () => {
                                       setSelectedRiskToEdit(r);
                                       setFormDialogOpen(true);
-                                    }}
-                                    className="p-1.5 rounded border bg-background/90 hover:bg-background cursor-pointer text-[11px] shadow-sm flex items-start justify-between gap-1 group"
+                                    } : undefined}
+                                    className={`p-1.5 rounded border bg-background/90 text-[11px] shadow-sm flex items-start justify-between gap-1 group ${canEditProjectPlanning ? 'hover:bg-background cursor-pointer' : ''}`}
                                     title={`${r.descripcion}\nEstado: ${r.estado}\nPlan: ${r.plan_mitigacion || 'N/A'}`}
                                   >
                                     <div className="truncate">
@@ -424,7 +427,7 @@ export function ProjectRisksDialog({
         </div>
       </DialogContent>
 
-      <ProjectRiskFormDialog
+      {canEditProjectPlanning && <ProjectRiskFormDialog
         open={formDialogOpen}
         onOpenChange={setFormDialogOpen}
         projectId={projectId}
@@ -435,7 +438,7 @@ export function ProjectRisksDialog({
           fetchRiesgos();
           onRisksChange?.();
         }}
-      />
+      />}
     </Dialog>
   );
 }

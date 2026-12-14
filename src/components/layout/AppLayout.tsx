@@ -6,7 +6,7 @@ import { cn } from '@/lib/utils';
 import {
   LayoutDashboard, FileText, LogOut, Menu, X, Users as UsersIcon, Network, FolderKanban, Briefcase, ListChecks, Sparkles, ShieldCheck, Wand2, Workflow
 } from 'lucide-react';
-import { SILO_LABELS, ROLE_LABELS } from '@/types/database';
+import { hasProjectViewerAccessOnly } from '@/types/database';
 import logo from '@/assets/logo.png';
 const Chatbot = lazy(() => import('../chat/Chatbot'));
 import { NotificationsBell } from '../notifications/NotificationsBell';
@@ -25,6 +25,7 @@ const navItems = [
 
 export default function AppLayout({ children }: { children: React.ReactNode }) {
   const { user, profile, signOut, roles } = useAuth();
+  const projectsOnly = hasProjectViewerAccessOnly(roles);
   const location = useLocation();
   const [sidebarOpen, setSidebarOpen] = useState(false);
 
@@ -53,6 +54,7 @@ export default function AppLayout({ children }: { children: React.ReactNode }) {
         {/* Nav */}
         <nav className="flex-1 space-y-0.5 px-3">
           {navItems.map(item => {
+            if (projectsOnly && item.to !== '/proyectos') return null;
             if ((item as any).adminOnly && !roles.includes('admin')) return null;
             if ((item as any).adminOrResponsable && !roles.includes('admin') && !roles.includes('responsable_metodos')) return null;
             const isActive = location.pathname === item.to;
@@ -105,13 +107,13 @@ export default function AppLayout({ children }: { children: React.ReactNode }) {
             <Menu className="h-5 w-5" />
           </Button>
           <div className="ml-auto">
-            <NotificationsBell />
+            {!projectsOnly && <NotificationsBell />}
           </div>
         </header>
         <main className="flex-1 overflow-y-auto p-4 lg:p-6">
           {children}
         </main>
-        <Suspense fallback={null}><Chatbot /></Suspense>
+        {!projectsOnly && <Suspense fallback={null}><Chatbot /></Suspense>}
       </div>
     </div>
   );

@@ -1,5 +1,6 @@
 import { type ReactElement, useEffect, useState, useMemo, useRef } from 'react';
 import { useAuth } from '@/hooks/useAuth';
+import { usePermissions } from '@/hooks/usePermissions';
 import { supabase } from '@/integrations/supabase/client';
 import { Dialog, DialogContent, DialogHeader, DialogTitle } from '@/components/ui/dialog';
 import { Button } from '@/components/ui/button';
@@ -68,6 +69,7 @@ const STATUS_META: Record<PhaseStatus, { label: string; cls: string; icon: any }
 export function ProjectPhasesPanel({ open, onOpenChange, projectId, projectName, projectPhase, projectStartDate, projectEndDate, baselineCapturedAt, onTasksChange, canEdit = false }: Props) {
   const { toast } = useToast();
   const { user } = useAuth();
+  const { projectsOnly } = usePermissions();
   const isViewer = !canEdit;
   const [phases, setPhases] = useState<ProjectPhase[]>([]);
   const [tasks, setTasks] = useState<TaskWithAssignee[]>([]);
@@ -110,7 +112,7 @@ export function ProjectPhasesPanel({ open, onOpenChange, projectId, projectName,
       if (e1) throw e1;
 
       // Auto-seed default phases if none exist
-      if (!ph || ph.length === 0) {
+      if (!projectsOnly && !ph?.length) {
         const activeIdx = Math.max(0, DEFAULT_PHASES.indexOf(projectPhase || ''));
         const toInsert = DEFAULT_PHASES.map((name, idx) => ({
           project_id: projectId,
@@ -169,7 +171,7 @@ export function ProjectPhasesPanel({ open, onOpenChange, projectId, projectName,
       const hitos = await ensureProjectMilestones(projectId, {
         start_date: projectStartDate,
         end_date: projectEndDate,
-      });
+      }, { seed: !projectsOnly });
       setMilestones(hitos);
 
       // Fetch Dependencias

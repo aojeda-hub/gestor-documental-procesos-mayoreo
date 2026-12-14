@@ -9,6 +9,7 @@ import { Switch } from '@/components/ui/switch';
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@/components/ui/select';
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from '@/components/ui/table';
 import { useToast } from '@/hooks/use-toast';
+import { usePermissions } from '@/hooks/usePermissions';
 import { GitBranch, Plus, Trash2, X, ArrowRight } from 'lucide-react';
 import type { ProjectTask, TaskDependency, TipoDependencia } from '@/types/database';
 import { TIPO_DEPENDENCIA_OPTIONS, TIPO_DEPENDENCIA_LABELS, wouldCreateCycle } from '@/lib/dependencyUtils';
@@ -42,6 +43,7 @@ export function ProjectDependenciesDialog({
   canDelete = false,
 }: ProjectDependenciesDialogProps) {
   const { toast } = useToast();
+  const { canEditProjectPlanning } = usePermissions();
   const [deps, setDeps] = useState<TaskDependency[]>([]);
   const [loading, setLoading] = useState(false);
   const [showForm, setShowForm] = useState(false);
@@ -200,7 +202,7 @@ export function ProjectDependenciesDialog({
                     <TableCell><Badge variant="outline" className="text-[10px]">{TIPO_DEPENDENCIA_LABELS[d.tipo]}</Badge></TableCell>
                     <TableCell className="text-center">{d.retraso_dias}d</TableCell>
                     <TableCell className="text-center">
-                      <Switch checked={d.activa} onCheckedChange={() => toggleActiva(d)} />
+                      <Switch checked={d.activa} disabled={!canEditProjectPlanning} onCheckedChange={() => toggleActiva(d)} />
                     </TableCell>
                     <TableCell>
                       {canDelete && (
@@ -215,7 +217,7 @@ export function ProjectDependenciesDialog({
             </Table>
           </div>
 
-          {showForm && (
+          {canEditProjectPlanning && showForm && (
             <div className="space-y-3 p-3 rounded-lg border bg-muted/30">
               <div className="flex items-center justify-between">
                 <h4 className="font-bold text-xs text-primary">◆ NUEVA DEPENDENCIA</h4>
@@ -264,7 +266,7 @@ export function ProjectDependenciesDialog({
           )}
         </div>
 
-        {!showForm && (
+        {canEditProjectPlanning && !showForm && (
           <div className="pt-3 border-t">
             <Button variant="outline" size="sm" onClick={openAddForm} className="gap-1.5 text-xs" disabled={tasks.length < 2}>
               <Plus className="h-4 w-4" /> Nueva Dependencia

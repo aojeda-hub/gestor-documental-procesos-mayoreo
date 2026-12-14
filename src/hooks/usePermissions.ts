@@ -1,5 +1,5 @@
 import { useAuth } from '@/hooks/useAuth';
-import type { SiloType } from '@/types/database';
+import { hasProjectViewerAccessOnly, type SiloType } from '@/types/database';
 
 /**
  * Reglas de permisos por rol. Espejo de las políticas RLS de la base de datos
@@ -15,13 +15,14 @@ export function usePermissions() {
   const isColaborador = roles.includes('colaborador');
   const isRM = roles.includes('responsable_metodos');
   const hasAnyRole = isAdmin || isColaborador || isRM;
+  const projectsOnly = hasProjectViewerAccessOnly(roles);
 
   const isOwner = (createdBy: string | null | undefined) => !!user && !!createdBy && createdBy === user.id;
   const inMySilo = (silo: SiloType | string | null | undefined) =>
     !!silo && (silo === 'sinsilo' || silos.includes(silo as SiloType));
 
   return {
-    isAdmin, isColaborador, isRM, hasAnyRole, isOwner,
+    isAdmin, isColaborador, isRM, hasAnyRole, isOwner, projectsOnly,
 
     // Documentos y Mapa de Procesos: solo admin y responsable_metodos
     // (el colaborador no tiene acceso a la documentación).
@@ -43,9 +44,9 @@ export function usePermissions() {
     // Proyectos (y sus fases, tareas, documentos, Ishikawa)
     canCreateProject: hasAnyRole,
     canEditProject: (p: { created_by?: string | null } | null | undefined) =>
-      !!p && (isAdmin || isRM || isOwner(p.created_by)),
+      !!p && !projectsOnly && (isAdmin || isRM || isOwner(p.created_by)),
     canDeleteProject: (p: { created_by?: string | null } | null | undefined) =>
-      !!p && (isAdmin || isOwner(p.created_by)),
+      !!p && !projectsOnly && (isAdmin || isOwner(p.created_by)),
 
     // Riesgos, Hitos, Dependencias y Objetivos Estratégicos
     canEditProjectPlanning: hasAnyRole,
