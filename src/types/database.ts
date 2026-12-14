@@ -257,7 +257,7 @@ export interface ReviewAlert {
   documents?: Document;
 }
 
-export type ProjectEstado = 'en_progreso' | 'completado' | 'cancelado' | 'detenido';
+export type ProjectEstado = 'no_iniciado' | 'en_progreso' | 'completado' | 'cancelado' | 'detenido';
 
 export interface Project {
   id: string;

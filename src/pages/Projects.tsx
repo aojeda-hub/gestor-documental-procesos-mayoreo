@@ -43,14 +43,17 @@ import { ProjectSummaryDialog } from '@/components/projects/ProjectSummaryDialog
 import { ProjectScheduleDialog } from '@/components/projects/ProjectScheduleDialog';
 import { exportProjectsPDF } from '@/lib/pdfExport';
 
-const ESTADOS: ProjectEstado[] = ['en_progreso', 'completado', 'cancelado', 'detenido'];
+const ESTADOS: ProjectEstado[] = ['no_iniciado', 'en_progreso', 'completado', 'cancelado', 'detenido'];
 const ESTADO_LABEL: Record<ProjectEstado, string> = {
+  no_iniciado: 'No iniciados',
   en_progreso: 'En progreso', completado: 'Completados', cancelado: 'Cancelados', detenido: 'Detenidos',
 };
 const ESTADO_LABEL_SINGULAR: Record<ProjectEstado, string> = {
+  no_iniciado: 'No iniciado',
   en_progreso: 'En progreso', completado: 'Completado', cancelado: 'Cancelado', detenido: 'Detenido',
 };
 const ESTADO_STYLES: Record<ProjectEstado, string> = {
+  no_iniciado: 'bg-muted text-muted-foreground border-border',
   en_progreso: 'bg-blue-100 text-blue-700 border-blue-300',
   completado: 'bg-emerald-100 text-emerald-700 border-emerald-300',
   cancelado: 'bg-red-100 text-red-700 border-red-300',

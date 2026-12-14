@@ -28,8 +28,9 @@ interface ProjectFormDialogProps {
 
 const PHASES = ['Alineación', 'Diseño', 'Construcción', 'Implementación', 'Adopción'];
 
-const ESTADOS: ProjectEstado[] = ['en_progreso', 'completado', 'cancelado', 'detenido'];
+const ESTADOS: ProjectEstado[] = ['no_iniciado', 'en_progreso', 'completado', 'cancelado', 'detenido'];
 const ESTADO_LABEL: Record<ProjectEstado, string> = {
+  no_iniciado: 'No iniciado',
   en_progreso: 'En progreso', completado: 'Completado', cancelado: 'Cancelado', detenido: 'Detenido',
 };
 
